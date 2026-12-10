@@ -1,0 +1,59 @@
+"""Command line: `python -m repomind audit <github-url-or-path> [--out report.json]`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+from .config import settings
+from .orchestrator import run_audit
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="repomind", description="Evidence-driven repository audit")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("audit", help="audit a repository")
+    a.add_argument("source", help="https://github.com/owner/repo, or a local path with --local")
+    a.add_argument("--local", action="store_true", help="allow a local directory as the source")
+    a.add_argument("--llm", action="store_true", help="enable the Claude review layer")
+    a.add_argument("--sandbox", action="store_true", help="execute tests in an isolated Docker container")
+    a.add_argument("--out", help="write the full JSON report here")
+    s = sub.add_parser("serve", help="run the web app")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    args = ap.parse_args(argv)
+
+    if args.cmd == "serve":
+        import uvicorn
+        uvicorn.run("repomind.api:app", host=args.host, port=args.port)
+        return 0
+
+    settings.allow_local_paths = settings.allow_local_paths or args.local
+    settings.llm_enabled = settings.llm_enabled or args.llm
+    settings.sandbox_enabled = settings.sandbox_enabled or args.sandbox
+    t0 = time.time()
+
+    def progress(stage: str, status: str, detail: str) -> None:
+        if status == "done" or stage == "agents":
+            print(f"[{time.time() - t0:6.1f}s] {stage:<10} {detail}", file=sys.stderr)
+
+    report = run_audit(args.source, settings, progress)
+    if args.out:
+        with open(args.out, "w") as fh:
+            json.dump(report, fh, indent=2)
+    sc = report["scores"]
+    print(f"\n{report['repository']['name']}: {sc['overall']} / 100  (grade {sc['grade']})  -  {report['classification']['label']}")
+    for c in sc["categories"]:
+        val = f"{c['score']:5.1f}" if c["score"] is not None else "  N/A"
+        print(f"  {c['name']:<34} {val}   weight {c['weight']:>4}% -> {c['effective_weight']:>5}%")
+    st = report["finding_stats"]
+    print(f"\nFindings: {st['total']}  status {st['by_status']}  severity {st['by_severity']}")
+    for fx in report["top_fixes"][:8]:
+        print(f"  - [{fx['severity']}/{fx['status']}] {fx['title']}  {fx['location'] or ''}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
