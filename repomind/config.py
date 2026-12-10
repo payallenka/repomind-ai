@@ -14,16 +14,40 @@ def _bool(name: str, default: bool = False) -> bool:
     return default if v is None else v.strip().lower() in {"1", "true", "yes", "on"}
 
 
+# LLM providers. Everything except "anthropic" speaks the OpenAI-compatible chat
+# completions API, so any other compatible endpoint works with provider "openai"
+# plus REPOMIND_LLM_BASE_URL / REPOMIND_MODEL / REPOMIND_LLM_API_KEY.
+# Free tiers have small per-minute token limits, hence the smaller context budget
+# and serialised calls for them.
+PROVIDERS: dict[str, dict] = {
+    "groq": {"base_url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY",
+             "model": "openai/gpt-oss-120b", "context_chars": 16000, "concurrency": 1, "max_output": 6000},
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY",
+                   "model": "openai/gpt-oss-120b:free", "context_chars": 24000, "concurrency": 1, "max_output": 6000},
+    "ollama": {"base_url": "http://localhost:11434/v1", "key_env": "OLLAMA_API_KEY", "key_default": "ollama",
+               "model": "qwen2.5-coder:7b", "context_chars": 16000, "concurrency": 1, "max_output": 4096},
+    "openai": {"base_url": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY",
+               "model": "gpt-5-mini", "context_chars": 60000, "concurrency": 3, "max_output": 16000},
+    "anthropic": {"base_url": "", "key_env": "ANTHROPIC_API_KEY",
+                  "model": "claude-opus-5-5", "context_chars": 120000, "concurrency": 4, "max_output": 16000},
+}
+
+
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_DATA_DIR", ROOT / "data")))
     rubric_path: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_RUBRIC", ROOT / "config" / "rubric.yaml")))
 
-    # LLM layer. Off unless explicitly enabled, so audits are free and deterministic by default.
+    # LLM layer. Off unless explicitly enabled, so audits are deterministic by default.
+    # Any provider in PROVIDERS works; empty values below take that provider's defaults.
     llm_enabled: bool = field(default_factory=lambda: _bool("REPOMIND_LLM", False))
-    llm_model: str = field(default_factory=lambda: os.environ.get("REPOMIND_MODEL", "claude-opus-5-5"))
+    llm_provider: str = field(default_factory=lambda: os.environ.get("REPOMIND_LLM_PROVIDER", "groq").strip().lower())
+    llm_model: str = field(default_factory=lambda: os.environ.get("REPOMIND_MODEL", ""))
+    llm_base_url: str = field(default_factory=lambda: os.environ.get("REPOMIND_LLM_BASE_URL", ""))
+    llm_api_key: str = field(default_factory=lambda: os.environ.get("REPOMIND_LLM_API_KEY", ""), repr=False)
     llm_effort: str = field(default_factory=lambda: os.environ.get("REPOMIND_EFFORT", "medium"))
-    llm_context_chars: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_LLM_CONTEXT_CHARS", "120000")))
+    llm_context_chars: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_LLM_CONTEXT_CHARS", "0")))
+    llm_concurrency: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_LLM_CONCURRENCY", "0")))
 
     # Executing repository code (tests, reproductions) only ever happens inside a
     # network-less, resource-limited Docker container, and only when enabled.
@@ -43,6 +67,16 @@ class Settings:
     audit_workers: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_AUDIT_WORKERS", "2")))
     audits_per_hour: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_AUDITS_PER_HOUR", "20")))
     token_ttl_hours: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_TOKEN_TTL_HOURS", "72")))
+
+    def __post_init__(self) -> None:
+        if self.llm_provider not in PROVIDERS:
+            raise ValueError(f"REPOMIND_LLM_PROVIDER must be one of {', '.join(PROVIDERS)}")
+        preset = PROVIDERS[self.llm_provider]
+        self.llm_model = self.llm_model or preset["model"]
+        self.llm_base_url = self.llm_base_url or preset["base_url"]
+        self.llm_api_key = self.llm_api_key or os.environ.get(preset["key_env"], "") or preset.get("key_default", "")
+        self.llm_context_chars = self.llm_context_chars or preset["context_chars"]
+        self.llm_concurrency = self.llm_concurrency or preset["concurrency"]
 
     @property
     def db_path(self) -> Path:

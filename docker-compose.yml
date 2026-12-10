@@ -4,6 +4,8 @@ services:
     ports: ["8000:8000"]
     environment:
       REPOMIND_LLM: ${REPOMIND_LLM:-0}
+      REPOMIND_LLM_PROVIDER: ${REPOMIND_LLM_PROVIDER:-groq}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       REPOMIND_AUDIT_WORKERS: ${REPOMIND_AUDIT_WORKERS:-2}
     volumes: ["repomind-data:/data"]
