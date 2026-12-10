@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RepoMind AI — Engineering Auditor</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◆</span> RepoMind <span class="muted">AI</span></div>
+    <div id="session" class="session hidden">
+      <select id="org-select" aria-label="Organisation"></select>
+      <span id="user-name" class="muted"></span>
+      <button id="logout" class="ghost">Sign out</button>
+    </div>
+  </header>
+
+  <!-- Authentication -->
+  <main id="auth-view" class="auth hidden">
+    <section class="card auth-card">
+      <h1>Autonomous software engineering auditor</h1>
+      <p class="muted">Evidence-driven reviews of code quality, system design, security, AI engineering and production readiness.</p>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-auth="login" role="tab">Sign in</button>
+        <button class="tab" data-auth="register" role="tab">Create account</button>
+      </div>
+      <form id="auth-form" autocomplete="on">
+        <label class="register-only hidden">Name <input name="name" autocomplete="name"></label>
+        <label class="register-only hidden">Organisation <input name="organisation" autocomplete="organization"></label>
+        <label>Email <input name="email" type="email" required autocomplete="email"></label>
+        <label>Password <input name="password" type="password" required minlength="10" autocomplete="current-password"></label>
+        <button type="submit" class="primary" id="auth-submit">Sign in</button>
+        <p id="auth-error" class="error" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
+  <!-- Application -->
+  <main id="app-view" class="layout hidden">
+    <aside class="sidebar">
+      <form id="audit-form" class="card">
+        <label for="repo-url">GitHub repository</label>
+        <input id="repo-url" placeholder="https://github.com/owner/repo" required>
+        <button class="primary" type="submit">Run audit</button>
+        <p id="audit-error" class="error" role="alert"></p>
+        <p id="mode-note" class="muted small"></p>
+      </form>
+      <h3 class="side-title">Audits</h3>
+      <ul id="audit-list" class="audit-list"></ul>
+    </aside>
+
+    <section id="main" class="content">
+      <div class="empty card">
+        <h2>Run your first audit</h2>
+        <p class="muted">Paste a public GitHub URL. The supervisor plans the audit, specialist agents review the repository in
+          parallel, the verification engine checks every cited line, and the critic challenges the findings before scoring.</p>
+        <ol class="pipeline-preview">
+          <li>Repository ingestion</li><li>Code intelligence</li><li>Knowledge indexing</li>
+          <li class="accent">Multi-agent orchestration</li><li class="warn">Evidence verification</li><li class="ok">Engineering intelligence report</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <template id="finding-tpl">
+    <details class="finding">
+      <summary>
+        <span class="sev"></span><span class="status"></span><span class="ftitle"></span><span class="floc muted"></span>
+      </summary>
+      <div class="fbody"></div>
+    </details>
+  </template>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

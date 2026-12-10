@@ -1,0 +1,262 @@
+// RepoMind AI dashboard. Plain ES modules, no build step.
+// Every string that comes from an audited repository is untrusted: it is only
+// ever inserted with textContent or through esc().
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const STAGES = [
+  ["ingest", "Repository ingestion"], ["index", "Code intelligence"], ["classify", "Classification"],
+  ["knowledge", "Knowledge indexing"], ["plan", "Supervisor plan"], ["agents", "Multi-agent review"],
+  ["verify", "Evidence verification"], ["critic", "Critic"], ["reproduce", "Reproduction"],
+  ["score", "Scoring"], ["report", "Report"],
+];
+const SEVERITIES = ["critical", "high", "medium", "low", "info"];
+const STATUSES = ["verified", "potential", "unverified", "refuted"];
+
+const state = { token: localStorage.getItem("rm_token"), me: null, audits: [], selected: null, poll: null, tab: "overview", filters: {} };
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}) };
+  const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401 && state.token) { signOut(); throw new Error("Session expired"); }
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try { const body = await res.json(); msg = Array.isArray(body.detail) ? body.detail.map((d) => d.msg.replace(/^Value error, /, "")).join("; ") : body.detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+// ---------------------------------------------------------------- auth
+let authMode = "login";
+document.querySelectorAll("[data-auth]").forEach((b) => b.addEventListener("click", () => {
+  authMode = b.dataset.auth;
+  document.querySelectorAll("[data-auth]").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".register-only").forEach((el) => el.classList.toggle("hidden", authMode !== "register"));
+  $("#auth-submit").textContent = authMode === "login" ? "Sign in" : "Create account";
+  $("#auth-form [name=password]").autocomplete = authMode === "login" ? "current-password" : "new-password";
+}));
+
+$("#auth-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  $("#auth-error").textContent = "";
+  try {
+    const body = { email: f.get("email"), password: f.get("password") };
+    if (authMode === "register") Object.assign(body, { name: f.get("name") || f.get("email").split("@")[0], organisation: f.get("organisation") || "Personal" });
+    const out = await api(`/api/v1/auth/${authMode}`, { method: "POST", body: JSON.stringify(body) });
+    state.token = out.token;
+    localStorage.setItem("rm_token", out.token);
+    await boot();
+  } catch (err) { $("#auth-error").textContent = err.message; }
+});
+
+function signOut() {
+  if (state.token) fetch("/api/v1/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${state.token}` } }).catch(() => {});
+  state.token = null; localStorage.removeItem("rm_token"); clearInterval(state.poll);
+  $("#app-view").classList.add("hidden"); $("#session").classList.add("hidden"); $("#auth-view").classList.remove("hidden");
+}
+$("#logout").addEventListener("click", signOut);
+
+// ---------------------------------------------------------------- audits
+$("#audit-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector("button");
+  $("#audit-error").textContent = ""; btn.disabled = true;
+  try {
+    const out = await api("/api/v1/audits", { method: "POST", body: JSON.stringify({ repo_url: $("#repo-url").value.trim(), org_id: $("#org-select").value }) });
+    $("#repo-url").value = "";
+    await loadAudits();
+    select(out.id);
+  } catch (err) { $("#audit-error").textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+async function loadAudits() {
+  state.audits = await api("/api/v1/audits?limit=50");
+  const ul = $("#audit-list"); ul.replaceChildren();
+  for (const a of state.audits) {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.className = a.id === state.selected ? "selected" : "";
+    const repo = document.createElement("span"); repo.className = "repo"; repo.textContent = a.repo_url.replace("https://github.com/", "");
+    const sc = document.createElement("b");
+    sc.textContent = a.status === "completed" ? `${a.overall ?? "–"} ${a.grade}` : a.status;
+    if (a.status !== "completed") sc.className = "muted small";
+    const when = document.createElement("span"); when.className = "when"; when.textContent = new Date(a.created_at * 1000).toLocaleString();
+    b.append(repo, sc, when);
+    b.addEventListener("click", () => select(a.id));
+    li.append(b); ul.append(li);
+  }
+}
+
+async function select(id) {
+  state.selected = id; clearInterval(state.poll);
+  document.querySelectorAll("#audit-list button").forEach((b, i) => b.classList.toggle("selected", state.audits[i]?.id === id));
+  const tick = async () => {
+    let audit;
+    try { audit = await api(`/api/v1/audits/${id}`); } catch (err) { $("#main").textContent = err.message; return; }
+    if (state.selected !== id) return;
+    if (audit.status === "completed") { clearInterval(state.poll); renderReport(audit); loadAudits(); }
+    else if (audit.status === "failed") { clearInterval(state.poll); renderProgress(audit); loadAudits(); }
+    else renderProgress(audit);
+  };
+  await tick();
+  const a = state.audits.find((x) => x.id === id);
+  if (!a || a.status === "queued" || a.status === "running") state.poll = setInterval(tick, 1500);
+}
+
+function renderProgress(audit) {
+  const last = {};
+  for (const ev of audit.progress) last[ev.stage] = ev;
+  const main = $("#main");
+  main.innerHTML = `<div class="card"><h2>${esc(audit.repo_url)}</h2>
+    <p class="muted">${audit.status === "failed" ? `<span class="error">${esc(audit.error)}</span>` : "Audit in progress…"}</p>
+    <div class="stages">${STAGES.map(([k, label]) => {
+      const ev = last[k];
+      return `<div class="stage ${ev ? ev.state : ""} ${k === "agents" ? "accent" : ""}"><span class="dot"></span><b>${label}</b><span class="detail">${esc(ev?.detail || "")}</span></div>`;
+    }).join("")}</div></div>`;
+}
+
+// ---------------------------------------------------------------- report
+function color(score) {
+  if (score == null) return "var(--line-2)";
+  return score >= 85 ? "var(--ok)" : score >= 70 ? "#84cc16" : score >= 55 ? "var(--warn)" : score >= 40 ? "#f97316" : "var(--bad)";
+}
+
+function renderReport(audit) {
+  const r = audit.report;
+  const s = r.scores;
+  const main = $("#main");
+  const commit = r.repository.commit ? r.repository.commit.slice(0, 8) : "working tree";
+  main.innerHTML = `
+    <section class="card report-head">
+      <div class="ring" style="--v:${s.overall ?? 0};--ring-color:${color(s.overall)}"><div><div><div class="num">${s.overall ?? "–"}</div><div class="grade">Grade ${esc(s.grade)}</div></div></div></div>
+      <div>
+        <h2>${esc(r.repository.name)} <span class="muted small">@ ${esc(commit)}</span></h2>
+        <div class="muted small">${esc(r.repository.url)}</div>
+        <div class="chips"><span class="chip primary">${esc(r.classification.label)}</span>${r.classification.traits.map((t) => `<span class="chip" title="${esc((r.classification.evidence[t] || []).join("; "))}">${esc(t)}</span>`).join("")}</div>
+        <div class="kpis">
+          <div class="kpi"><b>${r.repository.loc.toLocaleString()}</b><span>lines of code</span></div>
+          <div class="kpi"><b>${r.finding_stats.total - r.finding_stats.by_status.refuted}</b><span>findings</span></div>
+          <div class="kpi"><b>${r.finding_stats.by_status.verified}</b><span>verified</span></div>
+          <div class="kpi"><b>${Math.round(s.parameter_coverage * 100)}%</b><span>parameters assessed</span></div>
+          <div class="kpi"><b>${r.duration_s}s</b><span>audit time</span></div>
+          <div class="kpi"><b>${r.llm.enabled ? "on" : "off"}</b><span>LLM review</span></div>
+        </div>
+      </div>
+    </section>
+    <section class="card"><h3>Category scores</h3><p class="muted small">Weights of categories that do not apply are redistributed; the second number is the effective weight.</p>
+      <div class="cats">${s.categories.map((c) => `
+        <div class="cat ${c.score == null ? "na" : ""}" title="${esc(c.reason || "")}">
+          <span>${esc(c.name)}</span><div class="bar"><i style="width:${c.score ?? 0}%;background:${color(c.score)}"></i></div>
+          <span class="score">${c.score ?? "N/A"}</span><span class="w">${c.weight}% → ${c.effective_weight}%</span>
+        </div>`).join("")}</div>
+    </section>
+    <div class="tabs" role="tablist">${["overview", "findings", "architecture", "parameters", "agents"].map((t) =>
+      `<button class="tab ${state.tab === t ? "active" : ""}" data-tab="${t}" role="tab">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</div>
+    <section id="tab-body"></section>`;
+  main.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; renderReport(audit); }));
+  ({ overview, findings, architecture, parameters, agents })[state.tab](r, $("#tab-body"));
+}
+
+function overview(r, el) {
+  el.innerHTML = `<div class="grid2">
+    <div class="card"><h3>Highest-impact fixes</h3><ul class="plain">${r.top_fixes.map((f) => `
+      <li><span class="sev ${f.severity}">${f.severity}</span> <span class="status ${f.status}">${f.status}</span> <b>${esc(f.title)}</b>
+      ${f.location ? `<div class="muted small"><code>${esc(f.location)}</code></div>` : ""}<div class="small">${esc(f.recommendation)}</div></li>`).join("") || "<li class='muted'>No actionable findings.</li>"}</ul></div>
+    <div class="card"><h3>Strengths</h3><ul class="plain">${r.strengths.map((x) => `<li class="good"><b>${esc(x.parameter)}</b> <span class="muted small">${esc(x.category)} · ${x.score}</span><div class="small muted">${esc(x.rationale)}</div></li>`).join("") || "<li class='muted'>None above 85.</li>"}</ul></div>
+  </div>
+  <div class="card" style="margin-top:1rem"><h3>Limitations of this audit</h3><ul class="plain">${r.limitations.map((l) => `<li class="small">${esc(l)}</li>`).join("")}</ul></div>`;
+}
+
+function findings(r, el) {
+  const cats = Object.fromEntries(r.scores.categories.map((c) => [c.key, c.name]));
+  const f = state.filters;
+  const sel = (name, values, labels = {}) => `<select data-f="${name}"><option value="">All ${name}</option>${values.map((v) => `<option value="${esc(v)}" ${f[name] === v ? "selected" : ""}>${esc(labels[v] || v)}</option>`).join("")}</select>`;
+  el.innerHTML = `<div class="card"><div class="filters">${sel("category", Object.keys(cats), cats)}${sel("severity", SEVERITIES)}${sel("status", STATUSES)}
+    <span class="muted small" id="fcount"></span></div><div id="flist"></div></div>`;
+  el.querySelectorAll("[data-f]").forEach((s) => s.addEventListener("change", () => { f[s.dataset.f] = s.value; findings(r, el); }));
+  const list = r.findings.filter((x) => (!f.category || x.category === f.category) && (!f.severity || x.severity === f.severity) && (!f.status || x.status === f.status));
+  $("#fcount", el).textContent = `${list.length} of ${r.findings.length}`;
+  const tpl = $("#finding-tpl");
+  const box = $("#flist", el);
+  for (const x of list) {
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    node.classList.toggle("refuted", x.status === "refuted");
+    $(".sev", node).textContent = x.severity; $(".sev", node).classList.add(x.severity);
+    $(".status", node).textContent = x.status; $(".status", node).classList.add(x.status);
+    $(".ftitle", node).textContent = x.title;
+    const ev0 = x.evidence[0];
+    $(".floc", node).textContent = ev0 ? `${ev0.file}${ev0.line_start ? ":" + ev0.line_start : ""}` : "repository-wide";
+    const body = $(".fbody", node);
+    const add = (tag, text, cls) => { const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; body.append(n); return n; };
+    add("div", `${cats[x.category] || x.category} · ${x.parameter} · ${x.agent} agent · source: ${x.source} · ${x.kind} · confidence ${Math.round(x.confidence * 100)}%`, "muted small");
+    add("p", x.description);
+    if (x.recommendation) { const p = add("p", ""); const b = document.createElement("b"); b.textContent = "Recommendation: "; p.append(b, x.recommendation); }
+    for (const ev of x.evidence) {
+      add("div", `${ev.file}${ev.line_start ? `:${ev.line_start}${ev.line_end && ev.line_end !== ev.line_start ? "-" + ev.line_end : ""}` : ""}${ev.note ? " — " + ev.note : ""}`, "small");
+      if (ev.snippet) add("pre", ev.snippet);
+    }
+    if (x.corroborated_by.length) add("div", "Corroborated by: " + x.corroborated_by.join("; "), "notes");
+    if (x.critic_notes.length) add("div", "Verification and critic: " + x.critic_notes.join("; "), "notes");
+    box.append(node);
+  }
+}
+
+let mermaidMod = null;
+async function architecture(r, el) {
+  const a = r.architecture;
+  el.innerHTML = `<div class="card"><h3>Generated architecture</h3><div class="diagram" id="diagram"><span class="muted">Rendering…</span></div></div>
+    <div class="grid2" style="margin-top:1rem">
+      <div class="card"><h3>Components</h3><ul class="plain">${Object.values(a.components).map((c) => `<li>${esc(c)}</li>`).join("") || "<li class='muted'>None detected</li>"}</ul>
+        <h3 style="margin-top:1rem">Layers</h3><p>${a.layers.map(esc).join(", ") || "<span class='muted'>No layering detected</span>"}</p>
+        <h3>Single instances without replication</h3><p>${a.single_points_of_failure.map(esc).join(", ") || "<span class='muted'>None detected</span>"}</p></div>
+      <div class="card"><h3>Package dependencies</h3><table><tbody>${Object.entries(a.package_edges).map(([k, v]) => `<tr><td><code>${esc(k)}</code></td><td class="num">${v}</td></tr>`).join("") || "<tr><td class='muted'>No cross-package imports</td></tr>"}</tbody></table></div>
+    </div>`;
+  const box = $("#diagram", el);
+  try {
+    mermaidMod = mermaidMod || (await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs")).default;
+    mermaidMod.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
+    const { svg } = await mermaidMod.render(`m${Date.now()}`, a.diagram);
+    box.innerHTML = svg;
+  } catch {
+    box.replaceChildren(Object.assign(document.createElement("pre"), { textContent: a.diagram }));
+  }
+}
+
+function parameters(r, el) {
+  el.innerHTML = r.scores.categories.map((c) => `<div class="card" style="margin-bottom:1rem">
+    <h3>${esc(c.name)} <span class="muted small">${c.score ?? "N/A"}${c.coverage != null && c.parameters.length ? ` · ${Math.round(c.coverage * 100)}% of parameters assessed` : ""}</span></h3>
+    ${c.parameters.length ? `<table><thead><tr><th>Parameter</th><th>Method</th><th class="num">Base</th><th class="num">Penalty</th><th class="num">Score</th><th>Evidence</th></tr></thead><tbody>
+    ${c.parameters.map((p) => `<tr><td>${esc(p.name)}</td><td class="muted small">${esc(p.method)}${p.source ? ` · ${esc(p.source)}` : ""}</td>
+      <td class="num">${p.base ?? "–"}</td><td class="num">${p.penalty ? "−" + p.penalty : ""}</td><td class="num"><b style="color:${color(p.score)}">${p.score ?? "n/a"}</b></td><td class="small">${esc(p.rationale)}</td></tr>`).join("")}
+    </tbody></table>` : `<p class="muted">${esc(c.reason || "")}</p>`}</div>`).join("");
+}
+
+function agents(r, el) {
+  const u = r.llm.usage;
+  el.innerHTML = `<div class="card"><h3>Agents</h3><table><thead><tr><th>Agent</th><th>Category</th><th class="num">Findings</th><th class="num">Time</th><th>LLM</th><th>Notes</th></tr></thead><tbody>
+    ${r.agents.map((a) => `<tr><td>${esc(a.agent)}</td><td>${esc(a.category)}</td><td class="num">${a.findings}</td><td class="num">${a.duration_s}s</td><td>${a.llm ? "yes" : "–"}</td><td class="small muted">${esc(a.errors.join("; "))}</td></tr>`).join("")}
+    </tbody></table>
+    ${r.plan.skipped.length ? `<p class="muted small">Skipped by the supervisor: ${r.plan.skipped.map((s) => `${esc(s.agent)} (${esc(s.reason)})`).join("; ")}</p>` : ""}</div>
+    <div class="grid2" style="margin-top:1rem">
+      <div class="card"><h3>Pipeline timings</h3><table><tbody>${Object.entries(r.timings).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}s</td></tr>`).join("")}</tbody></table></div>
+      <div class="card"><h3>Verification</h3><ul class="plain small">${[...r.verification.reproduction, ...r.verification.critic.slice(0, 12)].map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+        ${u ? `<h3 style="margin-top:1rem">LLM usage</h3><p class="small">${esc(r.llm.model)} · ${u.calls} calls · ${u.input_tokens.toLocaleString()} input / ${u.output_tokens.toLocaleString()} output tokens · ${u.seconds}s</p>` : ""}</div>
+    </div>`;
+}
+
+// ---------------------------------------------------------------- boot
+async function boot() {
+  if (!state.token) { $("#auth-view").classList.remove("hidden"); return; }
+  try { state.me = await api("/api/v1/me"); } catch { signOut(); return; }
+  $("#auth-view").classList.add("hidden"); $("#app-view").classList.remove("hidden"); $("#session").classList.remove("hidden");
+  $("#user-name").textContent = state.me.email;
+  const orgSel = $("#org-select"); orgSel.replaceChildren();
+  for (const o of state.me.orgs) orgSel.append(new Option(`${o.name} (${o.role})`, o.id));
+  $("#mode-note").textContent = `LLM review ${state.me.llm_enabled ? "on" : "off"} · sandboxed test execution ${state.me.sandbox_enabled ? "on" : "off"}`;
+  await loadAudits();
+  if (state.audits[0]) select(state.audits[0].id);
+}
+boot();
