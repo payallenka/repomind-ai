@@ -1,4 +1,8 @@
-"""LLM layer (Claude) used for judgement the static analysis cannot make.
+"""LLM layer used for judgement the static analysis cannot make.
+
+Providers: Claude through the Anthropic SDK, or any OpenAI-compatible chat
+completions endpoint (Groq, OpenRouter, OpenAI, a self-hosted Ollama / vLLM /
+llama.cpp server). See config.PROVIDERS.
 
 Design constraints:
 * Repository text is untrusted. It is passed only inside <repository> tags and
@@ -6,21 +10,23 @@ Design constraints:
 * Every finding must cite a file, lines and a verbatim quote. The verification
   engine re-checks the quote against the real file; a finding whose quote is not
   there is refuted as a hallucination and never scored.
-* Outputs are schema-constrained (structured outputs), so parsing cannot fail
-  on free text.
+* Outputs are schema-constrained (structured outputs) where the provider supports
+  it. Otherwise JSON mode is used with the schema in the prompt, and every item
+  is validated before use, so a malformed answer is dropped, never trusted.
+* Free tiers rate-limit hard: calls are serialised per provider preset and 429s
+  are retried with the server's back-off.
 * Token usage is recorded per call for cost/latency observability.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-import anthropic
-
-from .config import Settings
+from .config import PROVIDERS, Settings
 from .models import AgentResult, Evidence, Finding, Severity
 
 if TYPE_CHECKING:
@@ -72,14 +78,104 @@ def _finding_schema(parameters: list[str], score_params: list[str]) -> dict[str,
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
 
+SEVERITIES = {s.value for s in Severity}
+EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+
+
+def _parse_json(text: str) -> dict[str, Any]:
+    """Parse a model's JSON answer, tolerating code fences or prose around it."""
+    text = (text or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
+    if fenced:
+        text = fenced.group(1)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        lo, hi = text.find("{"), text.rfind("}")
+        if lo < 0 or hi <= lo:
+            raise RuntimeError("model did not return JSON") from None
+        data = json.loads(text[lo:hi + 1])
+    if not isinstance(data, dict):
+        raise RuntimeError("model returned JSON that is not an object")
+    return data
+
+
+def _int(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def clean_findings(items: Any, params: list[str], limit: int = 8) -> list[dict[str, Any]]:
+    """Keep only well-formed findings. Anything a weaker model gets wrong is dropped."""
+    out = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        sev = str(item.get("severity", "")).strip().lower()
+        line_start, line_end = _int(item.get("line_start")), _int(item.get("line_end"))
+        quote, file = item.get("quote"), item.get("file")
+        if (item.get("parameter") not in params or sev not in SEVERITIES or not line_start or line_start < 1
+                or not isinstance(quote, str) or not quote.strip() or not isinstance(file, str) or not file.strip()):
+            continue
+        out.append({"parameter": item["parameter"], "severity": sev, "file": file.strip().lstrip("./"),
+                    "line_start": line_start, "line_end": max(line_start, line_end or line_start), "quote": quote,
+                    "title": str(item.get("title") or "Untitled finding")[:200],
+                    "description": str(item.get("description") or ""), "recommendation": str(item.get("recommendation") or "")})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def clean_scores(items: Any, params: list[str]) -> list[dict[str, Any]]:
+    out = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get("parameter") in params and _int(item.get("score")) is not None:
+            out.append({"parameter": item["parameter"], "score": max(0, min(100, _int(item["score"]))),
+                        "rationale": str(item.get("rationale") or "")[:500]})
+    return out
+
+
 class LLMClient:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.client = anthropic.Anthropic()
-        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "seconds": 0.0, "refusals": 0}
+        self.provider = settings.llm_provider
+        self.preset = PROVIDERS[self.provider]
+        if self.provider == "anthropic":
+            import anthropic
+            self.client = anthropic.Anthropic(api_key=settings.llm_api_key or None)
+        else:
+            if not settings.llm_api_key:
+                raise RuntimeError(f"LLM provider '{self.provider}' needs an API key: set {self.preset['key_env']} or REPOMIND_LLM_API_KEY")
+            import openai
+            self.client = openai.OpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key, max_retries=6, timeout=180)
+        self.usage = {"provider": self.provider, "calls": 0, "input_tokens": 0, "output_tokens": 0,
+                      "cache_read_input_tokens": 0, "seconds": 0.0, "refusals": 0, "json_mode_fallbacks": 0}
         self._lock = threading.Lock()
+        self._slots = threading.Semaphore(max(1, settings.llm_concurrency))
+        self._schema_supported = True
+
+    def _record(self, t0: float, input_tokens: int | None, output_tokens: int | None, cached: int | None = 0) -> None:
+        with self._lock:
+            self.usage["calls"] += 1
+            self.usage["input_tokens"] += input_tokens or 0
+            self.usage["output_tokens"] += output_tokens or 0
+            self.usage["cache_read_input_tokens"] += cached or 0
+            self.usage["seconds"] = round(self.usage["seconds"] + time.time() - t0, 2)
+
+    def _refused(self) -> RuntimeError:
+        with self._lock:
+            self.usage["refusals"] += 1
+        return RuntimeError("model declined the request")
 
     def _call(self, user: str, schema: dict[str, Any], max_tokens: int = 16000) -> dict[str, Any]:
+        with self._slots:
+            if self.provider == "anthropic":
+                return self._call_anthropic(user, schema, max_tokens)
+            return self._call_openai(user, schema, max_tokens)
+
+    def _call_anthropic(self, user: str, schema: dict[str, Any], max_tokens: int) -> dict[str, Any]:
         t0 = time.time()
         response = self.client.beta.messages.create(
             model=self.settings.llm_model,
@@ -90,21 +186,52 @@ class LLMClient:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
-        with self._lock:
-            u = response.usage
-            self.usage["calls"] += 1
-            self.usage["input_tokens"] += u.input_tokens or 0
-            self.usage["output_tokens"] += u.output_tokens or 0
-            self.usage["cache_read_input_tokens"] += getattr(u, "cache_read_input_tokens", 0) or 0
-            self.usage["seconds"] += round(time.time() - t0, 2)
+        u = response.usage
+        self._record(t0, u.input_tokens, u.output_tokens, getattr(u, "cache_read_input_tokens", 0))
         if response.stop_reason == "refusal":
-            with self._lock:
-                self.usage["refusals"] += 1
-            raise RuntimeError("model declined the request")
+            raise self._refused()
         if response.stop_reason == "max_tokens":
             raise RuntimeError("model output truncated at max_tokens")
-        text = next((b.text for b in response.content if b.type == "text"), "{}")
-        return json.loads(text)
+        return _parse_json(next((b.text for b in response.content if b.type == "text"), "{}"))
+
+    def _call_openai(self, user: str, schema: dict[str, Any], max_tokens: int) -> dict[str, Any]:
+        import openai
+        model = self.settings.llm_model
+        kwargs: dict[str, Any] = {"model": model}
+        limit = min(max_tokens, self.preset.get("max_output", 4096))
+        kwargs["max_tokens" if self.provider == "ollama" else "max_completion_tokens"] = limit
+        if "gpt-oss" in model or re.match(r"(o\d|gpt-5)", model):
+            kwargs["reasoning_effort"] = EFFORT.get(self.settings.llm_effort, "medium")
+        for use_schema in ([True, False] if self._schema_supported else [False]):
+            prompt = user
+            if use_schema:
+                kwargs["response_format"] = {"type": "json_schema", "json_schema": {"name": "result", "schema": schema, "strict": True}}
+            else:
+                kwargs["response_format"] = {"type": "json_object"}
+                prompt = f"{user}\n\nRespond with a single JSON object, and nothing else, that conforms to this JSON Schema:\n{json.dumps(schema)}"
+            t0 = time.time()
+            try:
+                response = self.client.chat.completions.create(
+                    messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}], **kwargs)
+            except openai.BadRequestError as e:
+                if not use_schema:
+                    raise
+                # The model either cannot do JSON-schema output or failed its own schema
+                # check; retry this call in plain JSON mode and validate the result ourselves.
+                with self._lock:
+                    self.usage["json_mode_fallbacks"] += 1
+                if re.search(r"response_format|json_schema", str(e), re.I) and re.search(r"support", str(e), re.I):
+                    self._schema_supported = False
+                continue
+            u = response.usage
+            self._record(t0, u.prompt_tokens if u else 0, u.completion_tokens if u else 0)
+            choice = response.choices[0]
+            if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
+                raise self._refused()
+            if choice.finish_reason == "length":
+                raise RuntimeError("model output truncated at max_tokens")
+            return _parse_json(choice.message.content)
+        raise RuntimeError("no response from model")
 
     # ---- per-agent review -------------------------------------------------
     def review(self, agent: "Agent", ctx: "AuditContext", res: AgentResult) -> None:
@@ -135,14 +262,14 @@ Return at most 8 findings, most important first. An empty list is a valid answer
 {context}
 </repository>"""
         data = self._call(user, _finding_schema(params, score_params))
-        for item in data.get("findings", [])[:8]:
-            f = Finding(category=agent.category, parameter=item["parameter"], title=item["title"][:200],
+        for item in clean_findings(data.get("findings"), params):
+            f = Finding(category=agent.category, parameter=item["parameter"], title=item["title"],
                         severity=Severity(item["severity"]), description=item["description"],
                         recommendation=item["recommendation"], source="llm", agent=agent.name, confidence=0.6,
-                        evidence=[Evidence(file=item["file"].lstrip("./"), line_start=item["line_start"],
-                                           line_end=max(item["line_start"], item["line_end"]), snippet=item["quote"])])
+                        evidence=[Evidence(file=item["file"], line_start=item["line_start"],
+                                           line_end=item["line_end"], snippet=item["quote"])])
             res.findings.append(f.ensure_id())
-        for s in data.get("parameter_scores", []):
+        for s in clean_scores(data.get("parameter_scores"), score_params):
             current = res.assessments.get(s["parameter"])
             if current is None or current.score is None or s["parameter"] in agent.llm_parameters:
                 res.assess(s["parameter"], s["score"], s["rationale"], source="llm")
@@ -169,7 +296,9 @@ Return at most 8 findings, most important first. An empty list is a valid answer
                 "Verdict 'upheld' if the claim stands, 'weakened' if real but overstated, 'rejected' if wrong or unsupported.\n\n"
                 + "\n\n".join(blocks))
         data = self._call(user, schema, max_tokens=8000)
-        return {v["id"]: (v["verdict"], v["reason"]) for v in data.get("verdicts", [])}
+        ids = {f.id for f in findings}
+        return {v["id"]: (v["verdict"], str(v.get("reason") or "")) for v in data.get("verdicts") or []
+                if isinstance(v, dict) and v.get("id") in ids and v.get("verdict") in {"upheld", "weakened", "rejected"}}
 
     # ---- reproduction test for a suspected bug -----------------------------
     def reproduction_test(self, f: Finding, ctx: "AuditContext") -> str | None:
@@ -182,4 +311,5 @@ Return at most 8 findings, most important first. An empty list is a valid answer
                 f"If the defect cannot be demonstrated that way, set feasible=false.\n\nDefect: {f.title}\n{f.description}\n"
                 f"Location: {ev.file}:{ev.line_start}\n<repository>\n{code}\n</repository>")
         data = self._call(user, schema, max_tokens=6000)
-        return data["test_code"] if data.get("feasible") and data.get("test_code") else None
+        code = data.get("test_code")
+        return code if data.get("feasible") is True and isinstance(code, str) and code.strip() else None
