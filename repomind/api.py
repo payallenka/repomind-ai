@@ -1,0 +1,242 @@
+"""HTTP API and dashboard.
+
+POST /api/v1/auth/register      create user + personal organisation
+POST /api/v1/auth/login         -> bearer token
+POST /api/v1/auth/logout
+GET  /api/v1/me                 user + organisations
+POST /api/v1/orgs               create organisation
+GET  /api/v1/orgs/{id}/members  list members
+POST /api/v1/orgs/{id}/members  add an existing user (owner/admin only)
+GET  /api/v1/rubric             evaluation rubric
+POST /api/v1/audits             start an audit (202, returns id)
+GET  /api/v1/audits             list audits for the caller's organisations
+GET  /api/v1/audits/{id}        status, progress events and report
+GET  /healthz
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from . import __version__
+from .config import settings
+from .ingestion import IngestionError, validate_source
+from .orchestrator import run_audit
+from .rubric import load_rubric
+from .store import Store
+
+log = logging.getLogger("repomind")
+STATIC = Path(__file__).parent / "static"
+
+store = Store(settings.db_path)
+executor = ThreadPoolExecutor(max_workers=settings.audit_workers, thread_name_prefix="audit")
+bearer = HTTPBearer(auto_error=False)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    store.fail_interrupted()
+    yield
+    executor.shutdown(wait=False, cancel_futures=True)
+
+
+app = FastAPI(title="RepoMind AI", version=__version__, lifespan=lifespan,
+              docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+
+# ---- schemas ---------------------------------------------------------------
+class RegisterIn(BaseModel):
+    email: EmailStr
+    name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=10, max_length=200)
+    organisation: str = Field(min_length=1, max_length=100)
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(max_length=200)
+
+
+class OrgIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class MemberIn(BaseModel):
+    email: EmailStr
+    role: Literal["admin", "member"] = "member"
+
+
+class AuditIn(BaseModel):
+    repo_url: str = Field(max_length=300)
+    org_id: str | None = None
+
+    @field_validator("repo_url")
+    @classmethod
+    def _valid(cls, v: str) -> str:
+        try:
+            return validate_source(v, settings)
+        except IngestionError as exc:
+            raise ValueError(str(exc)) from exc
+
+
+# ---- auth dependencies -----------------------------------------------------
+def current_user(cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> dict:
+    if cred is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated", headers={"WWW-Authenticate": "Bearer"})
+    user = store.user_for_token(cred.credentials)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
+    user["orgs"] = store.memberships(user["id"])
+    return user
+
+
+User = Annotated[dict, Depends(current_user)]
+
+
+def require_role(user: dict, org_id: str, roles: set[str]) -> None:
+    role = next((o["role"] for o in user["orgs"] if o["id"] == org_id), None)
+    if role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organisation not found")
+    if role not in roles:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
+
+
+# ---- routes ----------------------------------------------------------------
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"status": "ok", "version": __version__}
+
+
+@app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
+def register(body: RegisterIn) -> dict:
+    try:
+        user = store.create_user(body.email, body.name, body.password, body.organisation)
+    except Exception as exc:  # sqlite3.IntegrityError on duplicate email
+        if "UNIQUE" in str(exc):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered") from exc
+        raise
+    return {"token": store.create_session(user["id"], settings.token_ttl_hours), "user": user}
+
+
+_failures: dict[str, deque] = defaultdict(deque)
+_failures_lock = threading.Lock()
+LOGIN_WINDOW_S, LOGIN_MAX_FAILURES = 900, 10
+
+
+def _throttled(key: str) -> bool:
+    with _failures_lock:
+        q = _failures[key]
+        while q and q[0] < time.time() - LOGIN_WINDOW_S:
+            q.popleft()
+        return len(q) >= LOGIN_MAX_FAILURES
+
+
+@app.post("/api/v1/auth/login")
+def login(body: LoginIn, request: Request) -> dict:
+    keys = [f"email:{body.email.lower()}", f"ip:{request.client.host if request.client else '?'}"]
+    if any(_throttled(k) for k in keys):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many failed sign-in attempts; try again later",
+                            headers={"Retry-After": str(LOGIN_WINDOW_S)})
+    uid = store.authenticate(body.email, body.password)
+    if uid is None:
+        with _failures_lock:
+            for k in keys:
+                _failures[k].append(time.time())
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    return {"token": store.create_session(uid, settings.token_ttl_hours)}
+
+
+@app.post("/api/v1/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(_user: User, cred: Annotated[HTTPAuthorizationCredentials, Depends(bearer)]) -> None:
+    store.revoke_session(cred.credentials)
+
+
+@app.get("/api/v1/me")
+def me(user: User) -> dict:
+    return {**user, "llm_enabled": settings.llm_enabled, "sandbox_enabled": settings.sandbox_enabled}
+
+
+@app.post("/api/v1/orgs", status_code=status.HTTP_201_CREATED)
+def create_org(body: OrgIn, user: User) -> dict:
+    return store.create_org(user["id"], body.name)
+
+
+@app.get("/api/v1/orgs/{org_id}/members")
+def list_members(org_id: str, user: User) -> list[dict]:
+    require_role(user, org_id, {"owner", "admin", "member"})
+    return store.members(org_id)
+
+
+@app.post("/api/v1/orgs/{org_id}/members", status_code=status.HTTP_201_CREATED)
+def add_member(org_id: str, body: MemberIn, user: User) -> dict:
+    require_role(user, org_id, {"owner", "admin"})
+    if not store.add_member(org_id, body.email, body.role):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No user with that email; they must register first")
+    return {"email": body.email, "role": body.role}
+
+
+@app.get("/api/v1/rubric")
+def rubric() -> dict:
+    return load_rubric(settings.rubric_path).model_dump()
+
+
+def _execute(audit_id: str, source: str) -> None:
+    def progress(stage: str, state: str, detail: str) -> None:
+        store.append_progress(audit_id, {"t": time.time(), "stage": stage, "state": state, "detail": detail})
+    try:
+        report = run_audit(source, settings, progress, workdir=settings.workspace_dir / audit_id)
+        store.finish_audit(audit_id, report, None)
+    except IngestionError as exc:
+        store.finish_audit(audit_id, None, f"Could not ingest repository: {exc}")
+    except Exception as exc:
+        log.exception("audit %s failed", audit_id)
+        store.finish_audit(audit_id, None, f"Audit failed: {type(exc).__name__}")
+
+
+@app.post("/api/v1/audits", status_code=status.HTTP_202_ACCEPTED)
+def start_audit(body: AuditIn, user: User) -> dict:
+    org_id = body.org_id or (user["orgs"][0]["id"] if user["orgs"] else None)
+    if org_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Create an organisation first")
+    require_role(user, org_id, {"owner", "admin", "member"})
+    if store.recent_audit_count(user["id"], 3600) >= settings.audits_per_hour:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Limit of {settings.audits_per_hour} audits per hour reached",
+                            headers={"Retry-After": "600"})
+    audit_id = store.create_audit(org_id, user["id"], body.repo_url)
+    executor.submit(_execute, audit_id, body.repo_url)
+    return {"id": audit_id, "status": "queued"}
+
+
+@app.get("/api/v1/audits")
+def list_audits(user: User, limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                offset: Annotated[int, Query(ge=0)] = 0) -> list[dict]:
+    return store.list_audits([o["id"] for o in user["orgs"]], limit, offset)
+
+
+@app.get("/api/v1/audits/{audit_id}")
+def get_audit(audit_id: str, user: User) -> dict:
+    audit = store.get_audit(audit_id, [o["id"] for o in user["orgs"]])
+    if audit is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found")
+    return audit
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(STATIC / "index.html")
