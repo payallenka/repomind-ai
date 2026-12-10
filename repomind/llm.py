@@ -119,6 +119,8 @@ def clean_findings(items: Any, params: list[str], limit: int = 8) -> list[dict[s
         if (item.get("parameter") not in params or sev not in SEVERITIES or not line_start or line_start < 1
                 or not isinstance(quote, str) or not quote.strip() or not isinstance(file, str) or not file.strip()):
             continue
+        if "\n" not in quote and "\\n" in quote:  # model escaped the newlines inside its JSON string twice
+            quote = quote.replace("\\r\\n", "\n").replace("\\n", "\n").replace('\\"', '"')
         out.append({"parameter": item["parameter"], "severity": sev, "file": file.strip().lstrip("./"),
                     "line_start": line_start, "line_end": max(line_start, line_end or line_start), "quote": quote,
                     "title": str(item.get("title") or "Untitled finding")[:200],

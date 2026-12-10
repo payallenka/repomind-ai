@@ -103,6 +103,8 @@ def test_malformed_items_are_dropped():
     out = clean_findings(items, ["solid"])
     assert len(out) == 1 and out[0]["severity"] == "high" and out[0]["file"] == "app/main.py"
     assert out[0]["line_start"] == 12 and out[0]["line_end"] == 12
+    escaped = clean_findings([{**ok, "quote": 'a = 1,\\n    b = "x",\\n'}], ["solid"])[0]["quote"]
+    assert escaped == 'a = 1,\n    b = "x",\n'
     assert clean_scores([{"parameter": "solid", "score": 140, "rationale": "r"}, {"parameter": "x", "score": 5}], ["solid"]) == \
         [{"parameter": "solid", "score": 100, "rationale": "r"}]
 
