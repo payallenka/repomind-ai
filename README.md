@@ -24,10 +24,10 @@ flowchart TD
         W2["<b>Wave 2</b><br/>Performance · Innovation<br/>build on wave 1 facts"]
         W1 -- "shared facts, e.g. model calls<br/>inside request handlers" --> W2
     end
-    T["Tools: Bandit · gitleaks · AST checks<br/>optional Claude review per category"] -.-> AG
+    T["Tools: Bandit · gitleaks · AST checks<br/>optional LLM review per category (Groq / Claude / any OpenAI-compatible)"] -.-> AG
 
     W2 --> V["<b>7. Evidence verification</b><br/>cited file, lines and quoted code must exist<br/>made-up citations are refuted"]
-    V --> CR["<b>8. Critic</b><br/>merge duplicates, cross-agent corroboration<br/>policy rules, optional Claude challenge"]
+    V --> CR["<b>8. Critic</b><br/>merge duplicates, cross-agent corroboration<br/>policy rules, optional LLM challenge"]
     CR --> R["<b>9. Reproduction (optional)</b><br/>generated test runs in a locked-down<br/>Docker sandbox to prove a bug"]
     R --> S["<b>10. Scoring</b><br/>parameter → category → weighted overall<br/>N/A weight redistributed"]
     S --> D["<b>11. Dashboard report</b><br/>scores, verified findings with code,<br/>architecture diagram, top fixes, limitations"]
@@ -67,19 +67,35 @@ docker compose up --build
 Install [gitleaks](https://github.com/gitleaks/gitleaks) locally for full-history secret scanning. Without it,
 RepoMind falls back to its own secret patterns. Bandit is installed as a Python dependency.
 
-### Enabling the Claude review layer
+### Enabling the LLM review layer
 
-Static analysis runs on every audit at no cost. Set `REPOMIND_LLM=1` to add an evidence-bound Claude review per
+Static analysis runs on every audit at no cost. Set `REPOMIND_LLM=1` to add an evidence-bound LLM review per
 category. It scores judgement-only parameters (SOLID, design trade-offs, prompt engineering, differentiation), adds
-findings, and runs an adversarial critic pass over serious model findings.
+findings, and runs an adversarial critic pass over serious model findings. Every model finding must quote the code it
+cites; the verification engine refutes any quote that is not in the file.
+
+The default provider is **Groq's free tier** (`openai/gpt-oss-120b`), so the AI layer costs nothing to run:
 
 ```bash
-ant auth login        # or: export ANTHROPIC_API_KEY=...
+export GROQ_API_KEY=...            # free key from https://console.groq.com/keys
 REPOMIND_LLM=1 repomind audit https://github.com/owner/repo
 ```
 
-The default model is `claude-opus-5-5` at `medium` effort (`REPOMIND_MODEL`, `REPOMIND_EFFORT`). Requests use
-structured outputs and server-side refusal fallback. Token usage and latency are recorded in each report.
+Other providers are selected with `REPOMIND_LLM_PROVIDER` (or `--provider` on the CLI):
+
+| Provider | Key | Default model | Notes |
+|---|---|---|---|
+| `groq` (default) | `GROQ_API_KEY` | `openai/gpt-oss-120b` | Free tier; calls are serialised and the context budget is kept small for its per-minute token limits |
+| `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-oss-120b:free` | Free `:free` models, rate-limited |
+| `ollama` | none | `qwen2.5-coder:7b` | Self-hosted, fully local; point `REPOMIND_LLM_BASE_URL` at any Ollama, vLLM or llama.cpp server |
+| `openai` | `OPENAI_API_KEY` | `gpt-5-mini` | Also the generic choice for any other OpenAI-compatible endpoint via `REPOMIND_LLM_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` or `ant auth login` | `claude-opus-5-5` | Paid; largest context budget, structured outputs and server-side fallback |
+
+`REPOMIND_MODEL`, `REPOMIND_LLM_BASE_URL`, `REPOMIND_LLM_API_KEY`, `REPOMIND_LLM_CONTEXT_CHARS`,
+`REPOMIND_LLM_CONCURRENCY` and `REPOMIND_EFFORT` override the preset. Requests use JSON-schema structured output where
+the model supports it and fall back to JSON mode otherwise; either way every returned item is validated and malformed
+ones are dropped. Rate-limit responses are retried with the server's back-off. If no key is configured the audit still
+completes on static analysis and the report says why. Token usage and latency are recorded in each report.
 
 ### Enabling sandboxed execution
 
@@ -159,14 +175,14 @@ every read is scoped to the caller's memberships.
 ## Configuration
 
 Settings are environment variables (see [.env.example](.env.example)): `REPOMIND_DATA_DIR`, `REPOMIND_RUBRIC`,
-`REPOMIND_LLM`, `REPOMIND_MODEL`, `REPOMIND_EFFORT`, `REPOMIND_SANDBOX`, `REPOMIND_AUDIT_WORKERS`,
+`REPOMIND_LLM`, `REPOMIND_LLM_PROVIDER`, `REPOMIND_MODEL`, `REPOMIND_LLM_BASE_URL`, `REPOMIND_LLM_API_KEY`, `REPOMIND_EFFORT`, `REPOMIND_SANDBOX`, `REPOMIND_AUDIT_WORKERS`,
 `REPOMIND_AUDITS_PER_HOUR`, `REPOMIND_MAX_REPO_MB`, `REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`,
 `REPOMIND_ALLOW_LOCAL` (accept local paths; development only).
 
 ## Development
 
 ```bash
-pytest -q          # engine unit tests, end-to-end audit of tests/fixtures/flawed_genai_app, API + tenant isolation, stubbed LLM layer
+pytest -q          # engine unit tests, end-to-end audit of tests/fixtures/flawed_genai_app, API + tenant isolation, stubbed LLM layer and provider client
 ruff check repomind tests
 python scripts/smoke_test.py http://127.0.0.1:8000   # full user flow against a running server (local or deployed)
 ```
