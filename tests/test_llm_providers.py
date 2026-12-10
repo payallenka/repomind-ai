@@ -9,7 +9,7 @@ import openai
 import pytest
 
 from repomind.config import Settings
-from repomind.llm import LLMClient, clean_findings, clean_scores
+from repomind.llm import SYSTEM, LLMClient, clean_findings, clean_scores
 from repomind.orchestrator import run_audit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "flawed_genai_app"
@@ -65,8 +65,16 @@ def test_structured_output_request(monkeypatch):
     req = fake.requests[0]
     assert req["response_format"]["type"] == "json_schema" and req["response_format"]["json_schema"]["strict"] is True
     assert req["messages"][0]["role"] == "system" and "untrusted" in req["messages"][0]["content"]
-    assert req["reasoning_effort"] == "medium" and req["max_completion_tokens"] <= 6000
+    assert req["reasoning_effort"] == "low" and req["max_completion_tokens"] <= 6000
     assert c.usage["calls"] == 1 and c.usage["input_tokens"] == 100
+
+
+def test_request_fits_free_tier_token_limit(monkeypatch):
+    c, fake = client_with(monkeypatch, [reply('{"findings": []}')])
+    user = "x" * Settings().llm_context_chars * 1  # a full context budget of repository text
+    c._call(user, SCHEMA)
+    est_input = (len(SYSTEM) + len(user)) // 3  # ~3 chars per token, conservative for code
+    assert est_input + fake.requests[0]["max_completion_tokens"] <= 8000
 
 
 def test_falls_back_to_json_mode_when_schema_unsupported(monkeypatch):

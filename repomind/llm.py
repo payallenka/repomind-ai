@@ -199,6 +199,11 @@ class LLMClient:
         model = self.settings.llm_model
         kwargs: dict[str, Any] = {"model": model}
         limit = min(max_tokens, self.preset.get("max_output", 4096))
+        if self.preset.get("tpm"):
+            # Providers such as Groq count the requested output allowance against the
+            # per-minute token limit, so input + allowance must fit under it.
+            est_input = (len(SYSTEM) + len(user) + len(json.dumps(schema)) * 2) // 3
+            limit = max(1024, min(limit, self.preset["tpm"] - est_input - 300))
         kwargs["max_tokens" if self.provider == "ollama" else "max_completion_tokens"] = limit
         if "gpt-oss" in model or re.match(r"(o\d|gpt-5)", model):
             kwargs["reasoning_effort"] = EFFORT.get(self.settings.llm_effort, "medium")

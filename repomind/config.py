@@ -17,13 +17,16 @@ def _bool(name: str, default: bool = False) -> bool:
 # LLM providers. Everything except "anthropic" speaks the OpenAI-compatible chat
 # completions API, so any other compatible endpoint works with provider "openai"
 # plus REPOMIND_LLM_BASE_URL / REPOMIND_MODEL / REPOMIND_LLM_API_KEY.
-# Free tiers have small per-minute token limits, hence the smaller context budget
-# and serialised calls for them.
+# Free tiers have small per-minute token limits, hence the smaller context budget,
+# serialised calls, low reasoning effort and (where known) a tokens-per-minute
+# ceiling ("tpm") that each request's input plus output allowance must fit under.
 PROVIDERS: dict[str, dict] = {
     "groq": {"base_url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY",
-             "model": "openai/gpt-oss-120b", "context_chars": 16000, "concurrency": 1, "max_output": 6000},
+             "model": "openai/gpt-oss-120b", "context_chars": 12000, "concurrency": 1, "max_output": 6000,
+             "tpm": 8000, "effort": "low"},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY",
-                   "model": "openai/gpt-oss-120b:free", "context_chars": 24000, "concurrency": 1, "max_output": 6000},
+                   "model": "openai/gpt-oss-120b:free", "context_chars": 24000, "concurrency": 1, "max_output": 6000,
+                   "effort": "low"},
     "ollama": {"base_url": "http://localhost:11434/v1", "key_env": "OLLAMA_API_KEY", "key_default": "ollama",
                "model": "qwen2.5-coder:7b", "context_chars": 16000, "concurrency": 1, "max_output": 4096},
     "openai": {"base_url": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY",
@@ -45,7 +48,7 @@ class Settings:
     llm_model: str = field(default_factory=lambda: os.environ.get("REPOMIND_MODEL", ""))
     llm_base_url: str = field(default_factory=lambda: os.environ.get("REPOMIND_LLM_BASE_URL", ""))
     llm_api_key: str = field(default_factory=lambda: os.environ.get("REPOMIND_LLM_API_KEY", ""), repr=False)
-    llm_effort: str = field(default_factory=lambda: os.environ.get("REPOMIND_EFFORT", "medium"))
+    llm_effort: str = field(default_factory=lambda: os.environ.get("REPOMIND_EFFORT", ""))
     llm_context_chars: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_LLM_CONTEXT_CHARS", "0")))
     llm_concurrency: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_LLM_CONCURRENCY", "0")))
 
@@ -77,6 +80,7 @@ class Settings:
         self.llm_api_key = self.llm_api_key or os.environ.get(preset["key_env"], "") or preset.get("key_default", "")
         self.llm_context_chars = self.llm_context_chars or preset["context_chars"]
         self.llm_concurrency = self.llm_concurrency or preset["concurrency"]
+        self.llm_effort = self.llm_effort or preset.get("effort", "medium")
 
     @property
     def db_path(self) -> Path:
