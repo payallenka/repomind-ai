@@ -243,7 +243,7 @@ function agents(r, el) {
     <div class="grid2" style="margin-top:1rem">
       <div class="card"><h3>Pipeline timings</h3><table><tbody>${Object.entries(r.timings).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}s</td></tr>`).join("")}</tbody></table></div>
       <div class="card"><h3>Verification</h3><ul class="plain small">${[...r.verification.reproduction, ...r.verification.critic.slice(0, 12)].map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
-        ${u ? `<h3 style="margin-top:1rem">LLM usage</h3><p class="small">${esc(r.llm.model)} · ${u.calls} calls · ${u.input_tokens.toLocaleString()} input / ${u.output_tokens.toLocaleString()} output tokens · ${u.seconds}s</p>` : ""}</div>
+        ${u ? `<h3 style="margin-top:1rem">LLM usage</h3><p class="small">${esc(r.llm.provider || "")} · ${esc(r.llm.model)} · ${u.calls} calls · ${u.input_tokens.toLocaleString()} input / ${u.output_tokens.toLocaleString()} output tokens · ${u.seconds}s</p>` : ""}</div>
     </div>`;
 }
 

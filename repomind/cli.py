@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
-from .config import settings
+from .config import PROVIDERS, Settings
 from .orchestrator import run_audit
 
 
@@ -17,7 +18,9 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("audit", help="audit a repository")
     a.add_argument("source", help="https://github.com/owner/repo, or a local path with --local")
     a.add_argument("--local", action="store_true", help="allow a local directory as the source")
-    a.add_argument("--llm", action="store_true", help="enable the Claude review layer")
+    a.add_argument("--llm", action="store_true", help="enable the LLM review layer")
+    a.add_argument("--provider", choices=sorted(PROVIDERS), help="LLM provider (default: groq, or REPOMIND_LLM_PROVIDER)")
+    a.add_argument("--model", help="model name for the chosen provider")
     a.add_argument("--sandbox", action="store_true", help="execute tests in an isolated Docker container")
     a.add_argument("--out", help="write the full JSON report here")
     s = sub.add_parser("serve", help="run the web app")
@@ -30,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run("repomind.api:app", host=args.host, port=args.port)
         return 0
 
+    settings = Settings()
+    if args.provider or args.model:
+        # Provider presets are resolved when Settings is built, so rebuild with the overrides.
+        os.environ.update({k: v for k, v in {"REPOMIND_LLM_PROVIDER": args.provider, "REPOMIND_MODEL": args.model}.items() if v})
+        settings = Settings()
     settings.allow_local_paths = settings.allow_local_paths or args.local
     settings.llm_enabled = settings.llm_enabled or args.llm
     settings.sandbox_enabled = settings.sandbox_enabled or args.sandbox

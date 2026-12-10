@@ -76,10 +76,13 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
     started = time.time()
     rubric = load_rubric(settings.rubric_path)
     work = workdir or settings.workspace_dir / uuid.uuid4().hex
-    llm = None
+    llm, llm_error = None, None
     if settings.llm_enabled:
         from .llm import LLMClient
-        llm = LLMClient(settings)
+        try:
+            llm = LLMClient(settings)
+        except Exception as e:  # missing key or SDK: fall back to the deterministic audit, and say so
+            llm_error = str(e)
 
     def stage(name: str, detail: str = "") -> Callable[[], None]:
         t = time.time()
@@ -149,7 +152,7 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
 
         done = stage("report")
         report = _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, ctx, settings,
-                         critic_log, repro_log, timings, started, llm)
+                         critic_log, repro_log, timings, started, llm, llm_error)
         done()
         return report
     finally:
@@ -157,7 +160,7 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
 
 
 def _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, ctx, settings,
-            critic_log, repro_log, timings, started, llm) -> dict[str, Any]:
+            critic_log, repro_log, timings, started, llm, llm_error=None) -> dict[str, Any]:
     findings = sorted(findings, key=lambda f: (f.status == Status.refuted, SEVERITY_ORDER[f.severity], -f.confidence))
     sandbox_ok, sandbox_why = sandbox.available(settings)
     limitations = [
@@ -167,7 +170,9 @@ def _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, 
         "Commit history is never used to infer whether code was written by a person or by AI.",
         "Novelty cannot be proven from a repository; README claims are recorded as unverified.",
     ]
-    if llm is None:
+    if llm_error:
+        limitations.append(f"LLM layer could not start ({llm_error}); the audit ran on static analysis only.")
+    elif llm is None:
         limitations.append("LLM layer disabled: judgement-only parameters (SOLID, design trade-offs, differentiation) are not scored. Set REPOMIND_LLM=1.")
     if not sandbox_ok:
         limitations.append(f"Repository code was not executed ({sandbox_why}).")
@@ -212,7 +217,8 @@ def _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, 
         "agents": agent_view,
         "verification": {"critic": critic_log[:50], "reproduction": repro_log},
         "limitations": limitations,
-        "llm": {"enabled": llm is not None, "model": settings.llm_model if llm else None, "usage": llm.usage if llm else None},
+        "llm": {"enabled": llm is not None, "provider": settings.llm_provider if llm else None,
+                "model": settings.llm_model if llm else None, "usage": llm.usage if llm else None},
         "timings": timings,
         "duration_s": round(time.time() - started, 1),
         "generated_at": datetime.now(timezone.utc).isoformat(),
