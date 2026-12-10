@@ -1,0 +1,6 @@
+fastapi
+openai
+chromadb
+langgraph
+scikit-learn
+requests
