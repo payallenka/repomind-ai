@@ -1,0 +1,181 @@
+# RepoMind AI evaluation rubric.
+#
+# Weights are percentages and must add up to 100. When a category does not
+# apply to a repository (for example "database" for a CLI tool with no
+# persistence), it is reported as N/A and its weight is redistributed
+# proportionally across the categories that do apply.
+#
+# `applies_when` lists repository traits (see repomind/classifier.py); the
+# category applies if ANY trait is present. Omit it to always apply.
+# Parameters with `applies_when` are assessed only for matching repositories.
+
+categories:
+  - key: code_quality
+    name: Code quality
+    weight: 10
+    parameters:
+      - {key: modularity, name: Modularity, method: AST and dependency analysis}
+      - {key: duplication, name: Code duplication, method: Structural similarity}
+      - {key: complexity, name: Cyclomatic complexity, method: Static analysis}
+      - {key: naming, name: Naming conventions, method: Static analysis and LLM}
+      - {key: solid, name: SOLID principles, method: Architecture reasoning (LLM)}
+      - {key: dead_code, name: Dead code, method: Static analysis}
+      - {key: exception_handling, name: Exception handling, method: AST and code reasoning}
+      - {key: type_safety, name: Type safety, method: Type checking}
+      - {key: maintainability, name: Maintainability, method: Combined metrics}
+      - {key: separation_of_concerns, name: Separation of concerns, method: Dependency graph}
+
+  - key: architecture
+    name: System design and architecture
+    weight: 15
+    parameters:
+      - {key: service_boundaries, name: Service boundaries and coupling, method: Dependency graph}
+      - {key: communication, name: Sync vs async communication, method: Code and config analysis}
+      - {key: messaging, name: Message queues and event-driven design, method: Dependency and config analysis}
+      - {key: caching, name: Caching strategy, method: Code analysis}
+      - {key: scaling, name: Horizontal and vertical scaling, method: Deployment config analysis}
+      - {key: fault_tolerance, name: Fault tolerance and single points of failure, method: Code and config analysis}
+      - {key: design_patterns, name: Design patterns and trade-offs, method: Architecture reasoning (LLM)}
+
+  - key: backend
+    name: Backend engineering
+    weight: 10
+    applies_when: [web_backend]
+    parameters:
+      - {key: api_design, name: API design, method: Route analysis}
+      - {key: authentication, name: Authentication, method: Route and dependency analysis}
+      - {key: authorization, name: Authorization, method: Route analysis and LLM}
+      - {key: input_validation, name: Input validation, method: Schema analysis}
+      - {key: async_programming, name: Async programming, method: AST (blocking calls in async code)}
+      - {key: background_processing, name: Background processing, method: Dependency analysis}
+      - {key: rate_limiting, name: Rate limiting, method: Dependency and middleware analysis}
+      - {key: idempotency, name: Idempotency, method: Code search}
+      - {key: error_handling, name: Error handling, method: Handler analysis}
+      - {key: api_versioning, name: API versioning, method: Route analysis}
+      - {key: pagination, name: Pagination, method: Route analysis}
+      - {key: logging, name: Logging, method: Code analysis}
+
+  - key: ai_engineering
+    name: AI and GenAI engineering
+    weight: 15
+    applies_when: [genai, rag, multi_agent, core_ml]
+    parameters:
+      # RAG
+      - {key: rag_chunking, name: Chunking, method: Config analysis, applies_when: [rag]}
+      - {key: rag_embeddings, name: Embedding selection, method: Config analysis, applies_when: [rag]}
+      - {key: rag_vector_index, name: Vector indexing, method: Config analysis, applies_when: [rag]}
+      - {key: rag_retrieval, name: Retrieval (dense / sparse / hybrid), method: Code analysis, applies_when: [rag]}
+      - {key: rag_reranking, name: Reranking, method: Code analysis, applies_when: [rag]}
+      - {key: rag_grounding, name: Grounding and citations, method: Code analysis and LLM, applies_when: [rag]}
+      - {key: rag_evaluation, name: Retrieval evaluation, method: Code analysis, applies_when: [rag]}
+      # Multi-agent
+      - {key: agent_orchestration, name: Orchestration, method: Code analysis, applies_when: [multi_agent]}
+      - {key: agent_termination, name: Termination and loop limits, method: Code analysis, applies_when: [multi_agent]}
+      - {key: agent_recovery, name: Failed-agent recovery, method: Code analysis, applies_when: [multi_agent]}
+      - {key: agent_memory, name: Agent memory and shared state, method: Code analysis, applies_when: [multi_agent]}
+      - {key: human_in_loop, name: Human-in-the-loop, method: Code analysis, applies_when: [multi_agent]}
+      # LLM engineering
+      - {key: structured_outputs, name: Structured outputs, method: Code analysis, applies_when: [genai]}
+      - {key: model_routing, name: Model routing, method: Code analysis, applies_when: [genai]}
+      - {key: token_budgets, name: Token optimization, method: Code analysis, applies_when: [genai]}
+      - {key: prompt_engineering, name: Prompt engineering, method: LLM review, applies_when: [genai]}
+      - {key: prompt_injection, name: Prompt injection resistance, method: Code analysis and LLM, applies_when: [genai]}
+      - {key: llm_observability, name: LLM observability, method: Dependency analysis, applies_when: [genai]}
+      - {key: llm_evaluation, name: Evaluation pipeline, method: Code analysis, applies_when: [genai]}
+      # Core ML
+      - {key: ml_data_leakage, name: Data leakage, method: AST analysis, applies_when: [core_ml]}
+      - {key: ml_reproducibility, name: Training reproducibility, method: Code analysis, applies_when: [core_ml]}
+      - {key: ml_experiment_tracking, name: Experiment tracking, method: Dependency analysis, applies_when: [core_ml]}
+      - {key: ml_evaluation, name: Evaluation metrics and validation, method: Code analysis, applies_when: [core_ml]}
+
+  - key: scalability
+    name: Scalability and performance
+    weight: 10
+    parameters:
+      - {key: blocking_io, name: Blocking I/O, method: AST analysis}
+      - {key: n_plus_one, name: N+1 database queries, method: AST analysis}
+      - {key: connection_pooling, name: Connection pooling, method: Config analysis}
+      - {key: caching, name: Caching, method: Code analysis}
+      - {key: unbounded_work, name: Unbounded queries and memory use, method: AST analysis}
+      - {key: concurrency_safety, name: Thread safety and shared state, method: AST analysis}
+      - {key: resource_limits, name: Resource limits, method: Deployment config analysis}
+      - {key: load_testing, name: Load testing evidence, method: Repository search}
+
+  - key: security
+    name: Security
+    weight: 10
+    parameters:
+      - {key: secrets, name: Hardcoded secrets, method: Secret scanning (gitleaks + patterns)}
+      - {key: injection, name: SQL and command injection, method: Static analysis (bandit + AST)}
+      - {key: access_control, name: Broken access control, method: Route analysis and LLM}
+      - {key: dependencies, name: Dependency hygiene, method: Manifest analysis}
+      - {key: password_storage, name: Password storage, method: Code analysis}
+      - {key: sensitive_logging, name: Sensitive logging, method: AST analysis}
+      - {key: insecure_config, name: Insecure configuration, method: Static analysis}
+      - {key: prompt_injection, name: Prompt injection, method: AI-specific analysis, applies_when: [genai]}
+      - {key: container_security, name: Container security, method: Dockerfile review, applies_when: [containerized]}
+
+  - key: testing
+    name: Testing and reliability
+    weight: 8
+    parameters:
+      - {key: test_presence, name: Test suite, method: Repository analysis}
+      - {key: test_ratio, name: Test-to-code ratio, method: Repository analysis}
+      - {key: test_types, name: Unit / integration / end-to-end coverage, method: Code analysis}
+      - {key: edge_cases, name: Edge cases and parametrization, method: AST analysis}
+      - {key: ci_testing, name: Tests in CI, method: CI config analysis}
+      - {key: resilience, name: Timeouts, retries and graceful degradation, method: Code analysis}
+      - {key: test_execution, name: Test suite execution, method: Sandboxed run}
+
+  - key: database
+    name: Database engineering
+    weight: 5
+    applies_when: [database]
+    parameters:
+      - {key: schema_design, name: Schema design, method: Model analysis}
+      - {key: migrations, name: Migrations, method: Repository analysis}
+      - {key: indexing, name: Indexing, method: Model and SQL analysis}
+      - {key: transactions, name: Transaction management, method: Code analysis}
+      - {key: integrity, name: Data integrity constraints, method: Model analysis}
+      - {key: tenant_isolation, name: Tenant isolation, method: Model analysis}
+
+  - key: devops
+    name: Deployment and DevOps
+    weight: 5
+    parameters:
+      - {key: containerization, name: Dockerfile quality, method: Dockerfile parsing}
+      - {key: orchestration, name: Compose / Kubernetes configuration, method: Config parsing}
+      - {key: ci_cd, name: CI/CD pipeline, method: Workflow parsing}
+      - {key: environment, name: Environment management, method: Repository analysis}
+      - {key: health_checks, name: Health checks, method: Code and config analysis}
+      - {key: observability, name: Observability, method: Dependency analysis}
+      - {key: reproducible_builds, name: Reproducible builds, method: Lockfile analysis}
+
+  - key: git_practices
+    name: Git and development practices
+    weight: 4
+    parameters:
+      - {key: commit_messages, name: Commit message quality, method: History analysis}
+      - {key: commit_granularity, name: Incremental development, method: History analysis}
+      - {key: collaboration, name: Branching and pull requests, method: History analysis}
+      - {key: test_evolution, name: Tests added alongside code, method: History analysis}
+
+  - key: documentation
+    name: Documentation
+    weight: 3
+    parameters:
+      - {key: readme, name: README completeness, method: Section analysis}
+      - {key: setup, name: Installation and environment setup, method: Section analysis}
+      - {key: api_docs, name: API documentation, method: Repository analysis}
+      - {key: architecture_docs, name: Architecture and design decisions, method: Repository analysis}
+      - {key: docstrings, name: Inline documentation, method: AST analysis}
+
+  - key: innovation
+    name: Innovation and complexity
+    weight: 5
+    parameters:
+      - {key: problem_complexity, name: Problem complexity, method: Combined metrics}
+      - {key: custom_algorithms, name: Custom algorithms, method: AST analysis}
+      - {key: ai_integration, name: Meaningful AI integration, method: GenAI agent signals}
+      - {key: measured_results, name: Measured improvements, method: README and evaluation search}
+      - {key: differentiation, name: Demonstrated differentiation, method: LLM review}
