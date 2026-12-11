@@ -1,0 +1,59 @@
+# Labelled ground truth for the static audit. Labels describe the code, not what
+# RepoMind currently reports: defects it is known to miss stay listed, as do
+# false alarms it is known to raise.
+#
+# title: regular expression matched against finding titles
+# file/line: where the finding must point (within 3 lines); omit for repo-wide findings
+
+# The regression gate. Raise these when detection improves; never lower them to make a build pass.
+gate:
+  min_recall: 0.9
+  max_false_alarms: 1
+
+cases:
+  - repo: tests/fixtures/flawed_genai_app
+    expected:
+      - {id: hardcoded-key, title: "OpenAI key", file: app/rag.py, line: 4}
+      - {id: secret-in-image, title: "Secret baked", file: Dockerfile, line: 3}
+      - {id: sql-injection, title: "SQL built", file: app/db.py, line: 7}
+      - {id: sleep-in-async, title: "time\\.sleep", file: app/main.py, line: 31}
+      - {id: requests-in-async, title: "Blocking call `requests", file: app/main.py, line: 32}
+      - {id: model-blocks-loop, title: "Synchronous model call", file: app/main.py, line: 17}
+      - {id: no-timeout, title: "without a timeout", file: app/main.py, line: 32}
+      - {id: bare-except, title: "Bare `except", file: app/main.py, line: 35}
+      - {id: prompt-injection, title: "interpolated directly into a prompt", file: app/main.py, line: 19}
+      - {id: global-state, title: "Global state", file: app/main.py, line: 15}
+      - {id: missing-auth, title: "without visible auth", file: app/main.py, line: 14}
+      - {id: idor, title: "ownership", file: app/main.py, line: 30}
+      - {id: n-plus-one, title: "Query inside a loop", file: app/db.py, line: 15}
+      - {id: train-test-leakage, title: "data leakage", file: ml/train.py, line: 9}
+      - {id: root-container, title: "runs as root", file: Dockerfile}
+      - {id: unpinned-image, title: "Unpinned base image", file: Dockerfile, line: 1}
+      - {id: no-tests, title: "No automated tests"}
+      - {id: no-rate-limit, title: "rate limiting"}
+      # Present in the code, not detected yet:
+      - {id: url-from-user-input, title: "(?i)ssrf|user.*url", file: app/main.py, line: 32}
+      - {id: unseeded-split, title: "(?i)seed|random_state", file: ml/train.py, line: 10}
+    forbidden:
+      # langgraph is only listed in requirements.txt; there is no agent loop in the code.
+      - {id: phantom-agent-loop, title: "Agent loop has no iteration limit"}
+
+  # A correct service whose code resembles the defects above.
+  - repo: tests/fixtures/clean_service
+    expected: []
+    forbidden:
+      - {id: bound-parameter-fstring, title: "SQL built", file: app/db.py}
+      - {id: key-from-environment, title: "(?i)\\bkey in|secret baked"}
+      - {id: sleep-in-sync-helper, title: "time\\.sleep"}
+      - {id: async-http-client, title: "Blocking call"}
+      - {id: async-model-client, title: "Synchronous model call"}
+      - {id: client-with-timeout, title: "without a timeout"}
+      - {id: handled-exception, title: "(?i)bare `except|swallow"}
+      - {id: user-text-as-user-message, title: "interpolated directly into a prompt"}
+      - {id: authenticated-post, title: "without visible auth"}
+      - {id: query-scoped-to-owner, title: "ownership"}
+      - {id: scaler-fit-after-split, title: "data leakage"}
+      - {id: non-root-container, title: "runs as root"}
+      - {id: pinned-image, title: "Unpinned base image"}
+      - {id: has-tests, title: "No automated tests"}
+      - {id: has-health-check, title: "health-check"}
