@@ -273,13 +273,14 @@ class LLMClient:
         raise RuntimeError("no response from model")
 
     # ---- per-agent review -------------------------------------------------
-    def review(self, agent: "Agent", ctx: "AuditContext", res: AgentResult) -> None:
+    def review(self, agent: "Agent", ctx: "AuditContext", res: AgentResult) -> bool:
+        """Add model findings and scores to `res`. False when there was no code to review."""
         category = ctx.rubric.category(agent.category)
         params = [p.key for p in category.active_parameters(ctx.traits)]
         score_params = [p for p in agent.llm_parameters if p in params]
         context = ctx.knowledge.context(agent.llm_queries + [agent.llm_focus], ctx.settings.llm_context_chars)
         if not context.strip():
-            return
+            return False
         static = "\n".join(f"- [{f.severity.value}] {f.title} ({f.evidence[0].file if f.evidence else 'repo-wide'})" for f in res.findings[:40]) or "- none"
         measured = "\n".join(f"- {k}: {a.rationale}" for k, a in res.assessments.items())
         user = f"""Category: {category.name}
@@ -312,6 +313,7 @@ Return at most 8 findings, most important first. An empty list is a valid answer
             current = res.assessments.get(s["parameter"])
             if current is None or current.score is None or s["parameter"] in agent.llm_parameters:
                 res.assess(s["parameter"], s["score"], s["rationale"], source="llm")
+        return True
 
     # ---- critic: adversarial re-check of serious model findings ------------
     def challenge(self, findings: list[Finding], ctx: "AuditContext") -> dict[str, tuple[str, str]]:

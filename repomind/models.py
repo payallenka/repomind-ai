@@ -98,6 +98,7 @@ class AgentResult(BaseModel):
     facts: dict[str, Any] = Field(default_factory=dict)   # shared with other agents / report
     errors: list[str] = Field(default_factory=list)
     duration_s: float = 0.0
+    llm_status: str = "off"        # off | reviewed | skipped (nothing to show the model) | failed
 
     def assess(self, key: str, score: float | None, rationale: str, source: str = "static") -> None:
         if score is not None:

@@ -263,8 +263,9 @@ class Agent:
         self.analyse(ctx, res)
         if ctx.llm is not None and self.llm_focus:
             try:
-                ctx.llm.review(self, ctx, res)
+                res.llm_status = "reviewed" if ctx.llm.review(self, ctx, res) else "skipped"
             except Exception as exc:  # LLM problems never fail the audit
+                res.llm_status = "failed"
                 res.errors.append(f"LLM review failed: {type(exc).__name__}: {redact(str(exc))[:200]}")
         return res
 

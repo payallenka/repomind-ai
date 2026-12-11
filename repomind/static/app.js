@@ -142,7 +142,7 @@ function renderReport(audit) {
           <div class="kpi"><b>${r.finding_stats.by_status.verified}</b><span>verified</span></div>
           <div class="kpi"><b>${Math.round(s.parameter_coverage * 100)}%</b><span>parameters assessed</span></div>
           <div class="kpi"><b>${r.duration_s}s</b><span>audit time</span></div>
-          <div class="kpi"><b>${r.llm.enabled ? "on" : "off"}</b><span>LLM review</span></div>
+          <div class="kpi"><b>${llmKpi(r.llm)}</b><span>LLM reviews done</span></div>
         </div>
       </div>
     </section>
@@ -234,16 +234,23 @@ function parameters(r, el) {
     </tbody></table>` : `<p class="muted">${esc(c.reason || "")}</p>`}</div>`).join("");
 }
 
+// "5/7" = reviews completed out of those attempted. Reports saved before coverage existed only say on/off.
+function llmKpi(llm) {
+  if (!llm.enabled) return "off";
+  const c = llm.coverage;
+  return c ? `${c.reviewed}/${c.reviewed + c.failed}` : "on";
+}
+
 function agents(r, el) {
   const u = r.llm.usage;
   el.innerHTML = `<div class="card"><h3>Agents</h3><table><thead><tr><th>Agent</th><th>Category</th><th class="num">Findings</th><th class="num">Time</th><th>LLM</th><th>Notes</th></tr></thead><tbody>
-    ${r.agents.map((a) => `<tr><td>${esc(a.agent)}</td><td>${esc(a.category)}</td><td class="num">${a.findings}</td><td class="num">${a.duration_s}s</td><td>${a.llm ? "yes" : "–"}</td><td class="small muted">${esc(a.errors.join("; "))}</td></tr>`).join("")}
+    ${r.agents.map((a) => `<tr><td>${esc(a.agent)}</td><td>${esc(a.category)}</td><td class="num">${a.findings}</td><td class="num">${a.duration_s}s</td><td>${a.llm === true ? "yes" : a.llm && a.llm !== "off" ? esc(a.llm) : "–"}</td><td class="small muted">${esc(a.errors.join("; "))}</td></tr>`).join("")}
     </tbody></table>
     ${r.plan.skipped.length ? `<p class="muted small">Skipped by the supervisor: ${r.plan.skipped.map((s) => `${esc(s.agent)} (${esc(s.reason)})`).join("; ")}</p>` : ""}</div>
     <div class="grid2" style="margin-top:1rem">
       <div class="card"><h3>Pipeline timings</h3><table><tbody>${Object.entries(r.timings).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}s</td></tr>`).join("")}</tbody></table></div>
       <div class="card"><h3>Verification</h3><ul class="plain small">${[...r.verification.reproduction, ...r.verification.critic.slice(0, 12)].map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
-        ${u ? `<h3 style="margin-top:1rem">LLM usage</h3><p class="small">${esc(r.llm.provider || "")} · ${esc(r.llm.model)} · ${u.calls} calls · ${u.input_tokens.toLocaleString()} input / ${u.output_tokens.toLocaleString()} output tokens · ${u.seconds}s</p>` : ""}</div>
+        ${u ? `<h3 style="margin-top:1rem">LLM usage</h3><p class="small">${esc(r.llm.provider || "")} · ${esc(r.llm.model)}${u.fallback_model ? ` → ${esc(u.fallback_model)} (daily quota spent)` : ""} · ${u.calls} calls · ${u.input_tokens.toLocaleString()} input / ${u.output_tokens.toLocaleString()} output tokens · ${u.seconds}s</p>` : ""}</div>
     </div>`;
 }
 

@@ -186,12 +186,18 @@ def _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, 
             if not e.startswith("Traceback"):
                 limitations.append(f"{r.agent}: {e.splitlines()[0][:200]}")
 
+    statuses = [r.llm_status for r in results.values()]
+    coverage = {"reviewed": statuses.count("reviewed"), "failed": statuses.count("failed"), "skipped": statuses.count("skipped")}
+    if coverage["failed"]:
+        limitations.append(f"LLM review is incomplete: {coverage['failed']} of {coverage['reviewed'] + coverage['failed']} reviews failed, "
+                           "so those categories rest on static analysis alone.")
+
     agent_view = []
     for a in agents:
         r = results.get(a.name)
         agent_view.append({"agent": a.name, "category": a.category, "duration_s": r.duration_s if r else None,
                            "findings": len(r.findings) if r else 0, "errors": [e.splitlines()[0] for e in (r.errors if r else [])],
-                           "llm": llm is not None and bool(a.llm_focus)})
+                           "llm": r.llm_status if r else "off"})
     facts = {k: v for k, v in ctx.facts.items() if k not in {"diagram"} and _jsonable(v)}
     return {
         "version": __version__,
@@ -219,7 +225,7 @@ def _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, 
         "verification": {"critic": critic_log[:50], "reproduction": repro_log},
         "limitations": limitations,
         "llm": {"enabled": llm is not None, "provider": settings.llm_provider if llm else None,
-                "model": settings.llm_model if llm else None, "usage": llm.usage if llm else None},
+                "model": settings.llm_model if llm else None, "usage": llm.usage if llm else None, "coverage": coverage if llm else None},
         "timings": timings,
         "duration_s": round(time.time() - started, 1),
         "generated_at": datetime.now(timezone.utc).isoformat(),

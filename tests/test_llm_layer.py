@@ -48,5 +48,26 @@ def test_llm_findings_are_verified_against_source(monkeypatch, tmp_path):
     cq = next(c for c in report["scores"]["categories"] if c["key"] == "code_quality")
     solid = next(p for p in cq["parameters"] if p["key"] == "solid")
     assert solid["score"] is not None and solid["source"] == "llm"
+    cov = report["llm"]["coverage"]
+    assert cov["reviewed"] >= 5 and cov["failed"] == 0
     # Refuted findings never reduce a score.
     assert all(p["penalty"] < 45 for c in report["scores"]["categories"] for p in c.get("parameters", []))
+
+
+def test_failed_reviews_are_reported_not_hidden(monkeypatch, tmp_path):
+    def failing_call(self, user, schema, max_tokens=16000):
+        if user.startswith("Category: Security"):
+            return {"findings": [], "parameter_scores": []}
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(LLMClient, "__init__", lambda self, s: setattr(self, "settings", s) or setattr(self, "usage", {"calls": 0}))
+    monkeypatch.setattr(LLMClient, "_call", failing_call)
+    s = Settings()
+    s.allow_local_paths, s.llm_enabled, s.sandbox_enabled, s.data_dir = True, True, False, tmp_path
+    report = run_audit(str(FIXTURE), s)
+
+    cov = report["llm"]["coverage"]
+    assert cov["reviewed"] == 1 and cov["failed"] >= 5
+    status = {a["agent"]: a["llm"] for a in report["agents"]}
+    assert status["security"] == "reviewed" and status["backend"] == "failed" and status["devops"] == "off"
+    assert any("LLM review is incomplete" in lim for lim in report["limitations"])
