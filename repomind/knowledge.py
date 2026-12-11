@@ -130,19 +130,26 @@ class KnowledgeIndex:
         return picked
 
     def context(self, queries: list[str], budget_chars: int, k: int = 10) -> str:
-        """Concatenate the best chunks for several queries, numbered by line, within a budget."""
+        """Concatenate the best chunks for several queries, numbered by line, within a budget.
+
+        Queries take turns: every query's best chunk is placed before any query's
+        second, so a small budget still covers all of an agent's questions. A chunk
+        that does not fit is skipped and smaller ones after it are still tried.
+        """
+        ranked = [self.search(q, k=k) for q in queries]
         seen: set[int] = set()
         parts: list[str] = []
         used = 0
-        for q in queries:
-            for c in self.search(q, k=k):
-                if c.id in seen:
+        for rank in range(max(map(len, ranked), default=0)):
+            for chunks in ranked:
+                if rank >= len(chunks) or chunks[rank].id in seen:
                     continue
+                c = chunks[rank]
                 seen.add(c.id)
                 numbered = "\n".join(f"{c.start + i:5d} | {line}" for i, line in enumerate(c.text.splitlines()))
                 block = f"<file path=\"{c.file}\" lines=\"{c.start}-{c.end}\">\n{numbered}\n</file>\n"
                 if used + len(block) > budget_chars:
-                    return "".join(parts)
+                    continue
                 parts.append(block)
                 used += len(block)
         return "".join(parts)
