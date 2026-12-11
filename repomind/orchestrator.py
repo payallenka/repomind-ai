@@ -24,6 +24,7 @@ from .ingestion import clone
 from .intelligence import build_index
 from .knowledge import KnowledgeIndex
 from .models import SEVERITY_ORDER, AgentResult, Status
+from .redact import redact
 from .rubric import Rubric, load_rubric
 
 STAGES = ["ingest", "index", "classify", "knowledge", "plan", "agents", "verify", "critic", "reproduce", "score", "report"]
@@ -82,7 +83,7 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
         try:
             llm = LLMClient(settings)
         except Exception as e:  # missing key or SDK: fall back to the deterministic audit, and say so
-            llm_error = str(e)
+            llm_error = redact(str(e))
 
     def stage(name: str, detail: str = "") -> Callable[[], None]:
         t = time.time()

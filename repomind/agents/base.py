@@ -15,6 +15,7 @@ from ..ingestion import Repository
 from ..intelligence import CodeIndex
 from ..knowledge import KnowledgeIndex
 from ..models import AgentResult, Evidence
+from ..redact import redact
 from ..rubric import Rubric
 
 if TYPE_CHECKING:
@@ -264,7 +265,7 @@ class Agent:
             try:
                 ctx.llm.review(self, ctx, res)
             except Exception as exc:  # LLM problems never fail the audit
-                res.errors.append(f"LLM review failed: {type(exc).__name__}: {str(exc)[:200]}")
+                res.errors.append(f"LLM review failed: {type(exc).__name__}: {redact(str(exc))[:200]}")
         return res
 
     def analyse(self, ctx: AuditContext, res: AgentResult) -> None:  # pragma: no cover - abstract
