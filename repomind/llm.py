@@ -139,6 +139,10 @@ def clean_scores(items: Any, params: list[str]) -> list[dict[str, Any]]:
     return out
 
 
+# A 429 that waiting cannot fix: the daily allowance or the account's credit is spent.
+QUOTA_SPENT = re.compile(r"per day|\b[TR]PD\b|insufficient_quota", re.I)
+
+
 class LLMClient:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -157,6 +161,22 @@ class LLMClient:
         self._lock = threading.Lock()
         self._slots = threading.Semaphore(max(1, settings.llm_concurrency))
         self._schema_supported = True
+        self.model = settings.llm_model
+        self._quota_spent = False
+
+    def _on_quota_spent(self, model: str) -> None:
+        """Move to the preset's fallback model, or stop calling the provider for this audit."""
+        with self._lock:
+            if self.model != model:
+                return  # another thread already switched
+            fallback = self.preset.get("fallback_model")
+            # A model the user chose explicitly is never swapped for a different one.
+            if fallback and model == self.preset["model"]:
+                self.model = fallback
+                self.usage["fallback_model"] = fallback
+                self._schema_supported = True
+            else:
+                self._quota_spent = True
 
     def _record(self, t0: float, input_tokens: int | None, output_tokens: int | None, cached: int | None = 0) -> None:
         with self._lock:
@@ -198,7 +218,19 @@ class LLMClient:
 
     def _call_openai(self, user: str, schema: dict[str, Any], max_tokens: int) -> dict[str, Any]:
         import openai
-        model = self.settings.llm_model
+        while True:
+            if self._quota_spent:
+                raise RuntimeError(f"daily quota for {self.model} is spent; review skipped")
+            model = self.model
+            try:
+                return self._request_openai(model, user, schema, max_tokens)
+            except openai.RateLimitError as e:
+                if not QUOTA_SPENT.search(str(e)):
+                    raise
+                self._on_quota_spent(model)
+
+    def _request_openai(self, model: str, user: str, schema: dict[str, Any], max_tokens: int) -> dict[str, Any]:
+        import openai
         kwargs: dict[str, Any] = {"model": model}
         limit = min(max_tokens, self.preset.get("max_output", 4096))
         if self.preset.get("tpm"):

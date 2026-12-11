@@ -20,10 +20,12 @@ def _bool(name: str, default: bool = False) -> bool:
 # Free tiers have small per-minute token limits, hence the smaller context budget,
 # serialised calls, low reasoning effort and (where known) a tokens-per-minute
 # ceiling ("tpm") that each request's input plus output allowance must fit under.
+# Daily quotas are counted per model, so "fallback_model" takes over when the
+# preset's default model runs out for the day.
 PROVIDERS: dict[str, dict] = {
     "groq": {"base_url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY",
              "model": "openai/gpt-oss-120b", "context_chars": 12000, "concurrency": 1, "max_output": 6000,
-             "tpm": 8000, "effort": "low"},
+             "tpm": 8000, "effort": "low", "fallback_model": "openai/gpt-oss-20b"},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY",
                    "model": "openai/gpt-oss-120b:free", "context_chars": 24000, "concurrency": 1, "max_output": 6000,
                    "effort": "low"},

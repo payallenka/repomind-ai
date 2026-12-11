@@ -89,6 +89,44 @@ def test_falls_back_to_json_mode_when_schema_unsupported(monkeypatch):
     assert fake.requests[2]["response_format"] == {"type": "json_object"}
 
 
+def rate_limited(msg):
+    return openai.RateLimitError(msg, response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+
+
+DAILY = "Rate limit reached on tokens per day (TPD): Limit 200000"
+
+
+def test_daily_quota_switches_to_the_fallback_model(monkeypatch):
+    ok = reply('{"findings": []}')
+    c, fake = client_with(monkeypatch, [rate_limited(DAILY), ok, ok])
+    assert c._call("q", SCHEMA) == {"findings": []}
+    c._call("q", SCHEMA)  # later calls start on the fallback
+    assert [r["model"] for r in fake.requests] == ["openai/gpt-oss-120b"] + ["openai/gpt-oss-20b"] * 2
+    assert c.usage["fallback_model"] == "openai/gpt-oss-20b"
+
+
+def test_calls_stop_once_every_model_is_spent(monkeypatch):
+    c, fake = client_with(monkeypatch, [rate_limited(DAILY), rate_limited(DAILY)])
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="quota"):
+            c._call("q", SCHEMA)
+    assert len(fake.requests) == 2  # one per model, then no further traffic
+
+
+def test_explicit_model_is_never_swapped(monkeypatch):
+    c, fake = client_with(monkeypatch, [rate_limited(DAILY)], REPOMIND_MODEL="qwen/qwen3.8-27b")
+    with pytest.raises(RuntimeError, match="quota"):
+        c._call("q", SCHEMA)
+    assert [r["model"] for r in fake.requests] == ["qwen/qwen3.8-27b"]
+
+
+def test_per_minute_limit_does_not_switch_model(monkeypatch):
+    c, _ = client_with(monkeypatch, [rate_limited("Rate limit reached on tokens per minute (TPM): Limit 8000")])
+    with pytest.raises(openai.RateLimitError):
+        c._call("q", SCHEMA)
+    assert c.model == "openai/gpt-oss-120b" and not c._quota_spent
+
+
 def test_truncated_output_is_an_error(monkeypatch):
     c, _ = client_with(monkeypatch, [reply('{"findings": [', finish="length")])
     with pytest.raises(RuntimeError, match="truncated"):
