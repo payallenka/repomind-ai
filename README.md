@@ -1,5 +1,7 @@
 # RepoMind AI: autonomous software engineering auditor
 
+[![ci](https://github.com/payallenka/repomind-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/payallenka/repomind-ai/actions/workflows/ci.yml)
+
 RepoMind audits a GitHub repository the way a principal engineer would. It scores code quality, system design,
 backend engineering, AI/GenAI engineering, scalability, security, testing, databases, DevOps, git practices,
 documentation and innovation, and returns a report with verified findings, code references, an architecture diagram
@@ -94,7 +96,8 @@ Other providers are selected with `REPOMIND_LLM_PROVIDER` (or `--provider` on th
 `REPOMIND_MODEL`, `REPOMIND_LLM_BASE_URL`, `REPOMIND_LLM_API_KEY`, `REPOMIND_LLM_CONTEXT_CHARS`,
 `REPOMIND_LLM_CONCURRENCY` and `REPOMIND_EFFORT` override the preset. Requests use JSON-schema structured output where
 the model supports it and fall back to JSON mode otherwise; either way every returned item is validated and malformed
-ones are dropped. Rate-limit responses are retried with the server's back-off. If no key is configured the audit still
+ones are dropped. Rate-limit responses are retried with the server's back-off. When Groq's daily quota for the default
+model is spent, the audit continues on `openai/gpt-oss-20b`; a model you set yourself is never swapped. If no key is configured the audit still
 completes on static analysis and the report says why. Token usage and latency are recorded in each report.
 
 ### Enabling sandboxed execution
@@ -183,14 +186,35 @@ Settings are environment variables (see [.env.example](.env.example)): `REPOMIND
 
 ```bash
 pytest -q          # engine unit tests, end-to-end audit of tests/fixtures/flawed_genai_app, API + tenant isolation, stubbed LLM layer and provider client
-ruff check repomind tests
+ruff check repomind tests scripts
 python scripts/smoke_test.py http://127.0.0.1:8000   # full user flow against a running server (local or deployed)
 ```
 
 `tests/fixtures/flawed_genai_app` is a deliberately broken FastAPI + RAG + ML service. The integration tests assert
 that each planted defect is found, verified and located at the right line.
 
+## Detection benchmark
+
+```bash
+python scripts/benchmark.py
+```
+
+`evals/detection.yaml` labels two repositories: the flawed fixture, and a correct service whose code resembles the
+same defects, to catch false alarms. Current result: **19 of 20 defects found, 0 false alarms in 17 traps**. CI fails
+if either gets worse.
+
+Read these numbers as a regression gate, not as accuracy on unseen code: the sample is small and the checks were
+developed against it. The benchmark covers static analysis only; findings from the LLM are not measured yet.
+
+## Gating CI on a score
+
+```bash
+repomind audit https://github.com/owner/repo --fail-under 70   # exits 2 below 70
+```
+
 ## Known gaps
+
+- **Server-side request forgery.** URLs built from user input are not detected (the benchmark's one miss).
 
 - **Deep AST for non-Python code.** JS/TS are analysed with import-graph and pattern checks. Tree-sitter would give
   them the same depth as Python.
