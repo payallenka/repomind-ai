@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from repomind.agents.base import AuditContext
+from repomind.agents.genai import GenAIAgent
 from repomind.classifier import classify
 from repomind.config import Settings
 from repomind.critic import critique
@@ -109,3 +110,26 @@ def test_knowledge_search_finds_symbol(tmp_path):
     ctx = make_ctx(tmp_path, {"auth.py": "def verify_token(token):\n    return token == 'x'\n", "other.py": "def add(a, b):\n    return a + b\n"})
     hits = ctx.knowledge.search("verify token authentication")
     assert hits and hits[0].file == "auth.py"
+
+
+def genai_findings(tmp_path, files):
+    ctx = make_ctx(tmp_path, files)
+    ctx.classification.traits.update({"multi_agent", "genai", "core_ml"})
+    res = AgentResult(agent="genai", category="ai_engineering")
+    GenAIAgent().analyse(ctx, res)
+    return [f.title for f in res.findings]
+
+
+def test_agent_loop_finding_needs_agent_code(tmp_path):
+    title = "Agent loop has no iteration limit"
+    assert title not in genai_findings(tmp_path / "declared", {"a.py": "x = 1\n"})
+    graph = "from langgraph.graph import StateGraph\n\ng = StateGraph(dict)\n"
+    assert title in genai_findings(tmp_path / "used", {"a.py": "import os\n" + graph})
+    assert title not in genai_findings(tmp_path / "limited", {"a.py": graph + "g.compile().invoke({}, {'recursion_limit': 10})\n"})
+
+
+@pytest.mark.parametrize("args,flagged", [("X, y", True), ("X, y, test_size=0.2", True), ("X, y, random_state=1", False),
+                                          ("X, y, shuffle=False", False), ("X, y, **opts", False)])
+def test_unseeded_split(tmp_path, args, flagged):
+    titles = genai_findings(tmp_path, {"t.py": f"from sklearn.model_selection import train_test_split\n\na = train_test_split({args})\n"})
+    assert ("Train/test split is not seeded" in titles) is flagged

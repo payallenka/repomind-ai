@@ -7,8 +7,8 @@
 
 # The regression gate. Raise these when detection improves; never lower them to make a build pass.
 gate:
-  min_recall: 0.9
-  max_false_alarms: 1
+  min_recall: 0.95
+  max_false_alarms: 0
 
 cases:
   - repo: tests/fixtures/flawed_genai_app
@@ -31,9 +31,9 @@ cases:
       - {id: unpinned-image, title: "Unpinned base image", file: Dockerfile, line: 1}
       - {id: no-tests, title: "No automated tests"}
       - {id: no-rate-limit, title: "rate limiting"}
+      - {id: unseeded-split, title: "not seeded", file: ml/train.py, line: 10}
       # Present in the code, not detected yet:
       - {id: url-from-user-input, title: "(?i)ssrf|user.*url", file: app/main.py, line: 32}
-      - {id: unseeded-split, title: "(?i)seed|random_state", file: ml/train.py, line: 10}
     forbidden:
       # langgraph is only listed in requirements.txt; there is no agent loop in the code.
       - {id: phantom-agent-loop, title: "Agent loop has no iteration limit"}
@@ -53,6 +53,7 @@ cases:
       - {id: authenticated-post, title: "without visible auth"}
       - {id: query-scoped-to-owner, title: "ownership"}
       - {id: scaler-fit-after-split, title: "data leakage"}
+      - {id: seeded-split, title: "not seeded"}
       - {id: non-root-container, title: "runs as root"}
       - {id: pinned-image, title: "Unpinned base image"}
       - {id: has-tests, title: "No automated tests"}

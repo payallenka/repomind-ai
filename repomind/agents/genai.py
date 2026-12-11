@@ -16,6 +16,10 @@ PROVIDERS = {"openai": "OpenAI", "anthropic": "Anthropic", "google-generativeai"
              "cohere": "Cohere", "mistralai": "Mistral", "groq": "Groq", "ollama": "Ollama", "litellm": "LiteLLM",
              "transformers": "Hugging Face", "vllm": "vLLM", "@anthropic-ai/sdk": "Anthropic"}
 
+# Agent code in use, as opposed to a framework that is only listed as a dependency.
+AGENT_CODE = (r"(?m)^\s*(from|import)\s+(langgraph|crewai|autogen\w*|ag2|smolagents|agents|pydantic_ai|agno|letta|camel)\b"
+              r"|@langchain/langgraph|@openai/agents|\b(StateGraph|AgentExecutor|create_react_agent)\b|\bCrew\(")
+
 
 class GenAIAgent(Agent):
     name = "genai"
@@ -67,11 +71,15 @@ class GenAIAgent(Agent):
             res.assess("agent_orchestration", 55 + (15 if frameworks else 0) + (15 if dynamic else 0) + (10 if parallel else 0),
                        f"Framework: {', '.join(frameworks) or 'custom'}; dynamic routing {'yes' if dynamic else 'no'}; parallel {'yes' if parallel else 'no'}.")
             term = idx.text_search(r"recursion_limit|max_iter(ation)?s?|max_turns|max_steps|max_rounds|max_consecutive_auto_reply|stop_condition|termination", limit=3)
-            res.assess("agent_termination", 88 if term else 30, "Loop limits configured." if term else "No iteration/recursion limits found.")
-            if not term:
+            if term:
+                res.assess("agent_termination", 88, "Loop limits configured.")
+            elif H(AGENT_CODE):
+                res.assess("agent_termination", 30, "No iteration/recursion limits found.")
                 res.find("agent_termination", "Agent loop has no iteration limit", Severity.high,
                          "Without a maximum number of steps, a confused agent can loop indefinitely and burn tokens.",
                          "Set recursion_limit / max_iterations and a wall-clock budget per run.", kind=Kind.absence, confidence=0.7)
+            else:
+                res.assess("agent_termination", None, "An agent framework is declared as a dependency, but no agent code was found.")
             rec = H(r"retry|fallback|except .*Error|on_error|RetryPolicy|with_fallbacks|max_retries")
             res.assess("agent_recovery", 80 if rec else 35, "Retries/fallbacks around agent steps." if rec else "No failed-agent recovery.")
             mem = H(r"checkpointer|MemorySaver|SqliteSaver|PostgresSaver|memory\s*=|ConversationBuffer|state\[|TypedDict")
@@ -138,6 +146,10 @@ class GenAIAgent(Agent):
             split = H(r"train_test_split|KFold|StratifiedKFold|TimeSeriesSplit|random_split|validation_split|val_loader")
             res.assess("ml_data_leakage", (85 if split else 40) - 20 * min(2, len(leaks)),
                        f"Train/test separation {'present' if split else 'not found'}; {len(leaks)} fit-before-split patterns.")
+            for path, ln in _unseeded_splits(ctx)[:4]:
+                res.find("ml_reproducibility", "Train/test split is not seeded", Severity.low,
+                         "`train_test_split` runs without random_state, so every run evaluates on different rows and scores are not comparable.",
+                         "Pass a fixed random_state.", [ctx.ev(path, ln)], confidence=0.8)
             seeds = H(r"random_state\s*=|seed\(|manual_seed|set_seed|PYTHONHASHSEED|seed_everything")
             cfgs = H(r"hydra|omegaconf|config\.ya?ml|dvc|params\.ya?ml")
             res.assess("ml_reproducibility", 40 + (30 if seeds else 0) + (25 if cfgs else 0),
@@ -189,4 +201,22 @@ def _data_leakage(ctx: AuditContext) -> list[tuple[str, int, str]]:
                 for ln, nm in fits:
                     if ln < split_line:
                         out.append((path, ln, f"`{nm}` before train_test_split"))
+    return out
+
+
+def _unseeded_splits(ctx: AuditContext) -> list[tuple[str, int]]:
+    """train_test_split calls that shuffle without a seed, in production code."""
+    out = []
+    for path, tree in ctx.idx.py_ast.items():
+        if ctx.idx.files[path].non_production:
+            continue
+        if re.search(r"np\.random\.seed\(|numpy\.random\.seed\(", ctx.idx.files[path].text):
+            continue  # scikit-learn falls back to NumPy's global seed
+        for c in ast.walk(tree):
+            if not (isinstance(c, ast.Call) and call_name(c).endswith("train_test_split")):
+                continue
+            kw = {k.arg: k.value for k in c.keywords}  # the key None stands for **kwargs, which may carry the seed
+            unshuffled = isinstance(kw.get("shuffle"), ast.Constant) and kw["shuffle"].value is False
+            if "random_state" not in kw and None not in kw and not unshuffled:
+                out.append((path, c.lineno))
     return out
