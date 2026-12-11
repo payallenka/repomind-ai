@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--provider", choices=sorted(PROVIDERS), help="LLM provider (default: groq, or REPOMIND_LLM_PROVIDER)")
     a.add_argument("--model", help="model name for the chosen provider")
     a.add_argument("--sandbox", action="store_true", help="execute tests in an isolated Docker container")
+    a.add_argument("--fail-under", type=float, metavar="SCORE", help="exit with status 2 if the overall score is below SCORE (for CI)")
     a.add_argument("--out", help="write the full JSON report here")
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--host", default="127.0.0.1")
@@ -60,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nFindings: {st['total']}  status {st['by_status']}  severity {st['by_severity']}")
     for fx in report["top_fixes"][:8]:
         print(f"  - [{fx['severity']}/{fx['status']}] {fx['title']}  {fx['location'] or ''}")
+    if args.fail_under is not None and (sc["overall"] or 0) < args.fail_under:
+        print(f"\nFAILED: overall score {sc['overall']} is below the required {args.fail_under:g}", file=sys.stderr)
+        return 2
     return 0
 
 
