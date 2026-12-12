@@ -17,9 +17,7 @@ GET  /healthz
 from __future__ import annotations
 
 import logging
-import threading
 import time
-from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -35,6 +33,7 @@ from . import __version__
 from .config import settings
 from .ingestion import IngestionError, validate_source
 from .orchestrator import run_audit
+from .ratelimit import SlidingWindow, client_network
 from .rubric import load_rubric
 from .store import OwnerProtected, Store
 
@@ -142,31 +141,27 @@ def register(body: RegisterIn) -> dict:
     return {"token": store.create_session(user["id"], settings.token_ttl_hours), "user": user}
 
 
-_failures: dict[str, deque] = defaultdict(deque)
-_failures_lock = threading.Lock()
-LOGIN_WINDOW_S, LOGIN_MAX_FAILURES = 900, 10
-
-
-def _throttled(key: str) -> bool:
-    with _failures_lock:
-        q = _failures[key]
-        while q and q[0] < time.time() - LOGIN_WINDOW_S:
-            q.popleft()
-        return len(q) >= LOGIN_MAX_FAILURES
+LOGIN_WINDOW_S = 900
+# The tight limit is per account and address, so an attacker locks out only themselves.
+# The wide one slows an address that tries many accounts.
+account_failures = SlidingWindow(limit=10, window_s=LOGIN_WINDOW_S)
+address_failures = SlidingWindow(limit=50, window_s=LOGIN_WINDOW_S)
 
 
 @app.post("/api/v1/auth/login")
 def login(body: LoginIn, request: Request) -> dict:
-    keys = [f"email:{body.email.lower()}", f"ip:{request.client.host if request.client else '?'}"]
-    if any(_throttled(k) for k in keys):
+    address = client_network(request, settings.proxy_hops)
+    account = f"{body.email.lower()}|{address}"
+    if account_failures.exceeded(account) or (address and address_failures.exceeded(address)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many failed sign-in attempts; try again later",
                             headers={"Retry-After": str(LOGIN_WINDOW_S)})
     uid = store.authenticate(body.email, body.password)
     if uid is None:
-        with _failures_lock:
-            for k in keys:
-                _failures[k].append(time.time())
+        account_failures.record(account)
+        if address:
+            address_failures.record(address)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    account_failures.clear(account)
     return {"token": store.create_session(uid, settings.token_ttl_hours)}
 
 

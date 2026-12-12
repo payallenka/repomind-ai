@@ -107,3 +107,34 @@ def test_names_are_trimmed_but_passwords_are_not(client):
     assert client.post("/api/v1/auth/login", json=login).status_code == 200
     assert client.post("/api/v1/auth/login", json={**login, "password": "spaced passphrase"}).status_code == 401
     assert client.post("/api/v1/orgs", json={"name": "   "}, headers=h).status_code == 422
+
+
+@pytest.fixture
+def behind_proxy(client, monkeypatch):
+    """The app as deployed behind one proxy; returns headers for a given caller address."""
+    import repomind.api as api
+    monkeypatch.setattr(api.settings, "proxy_hops", 1)
+    return lambda ip: {"X-Forwarded-For": ip}
+
+
+def test_failed_sign_ins_do_not_lock_out_other_people(client, behind_proxy):
+    register(client, "victim@example.com")
+    login = {"email": "victim@example.com", "password": "correct horse battery"}
+    for _ in range(10):
+        client.post("/api/v1/auth/login", json={**login, "password": "guess"}, headers=behind_proxy("9.9.9.9"))
+    # The attacker is stopped, even with the right password; the real user elsewhere is not.
+    assert client.post("/api/v1/auth/login", json=login, headers=behind_proxy("9.9.9.9")).status_code == 429
+    assert client.post("/api/v1/auth/login", json=login, headers=behind_proxy("1.1.1.1")).status_code == 200
+
+
+def test_many_accounts_from_an_unknown_address_do_not_lock_everyone_out(client):
+    register(client, "bystander@example.com")
+    for i in range(60):
+        client.post("/api/v1/auth/login", json={"email": f"x{i}@example.com", "password": "guess"})
+    assert client.post("/api/v1/auth/login", json={"email": "bystander@example.com", "password": "correct horse battery"}).status_code == 200
+
+
+def test_one_address_cannot_try_many_accounts(client, behind_proxy):
+    codes = [client.post("/api/v1/auth/login", json={"email": f"y{i}@example.com", "password": "guess"}, headers=behind_proxy("9.9.9.8")).status_code
+             for i in range(51)]
+    assert codes[49] == 401 and codes[50] == 429
