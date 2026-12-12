@@ -90,3 +90,20 @@ def test_owner_cannot_be_demoted(client):
     assert roles == {"boss@example.com": "owner", "deputy@example.com": "admin"}
     # Other roles can still be changed.
     assert client.post(members, json={"email": "deputy@example.com", "role": "member"}, headers=h_owner).status_code == 201
+
+
+@pytest.mark.parametrize("field", ["name", "organisation", "password"])
+def test_blank_registration_fields_are_rejected(client, field):
+    body = {"email": "blank@example.com", "name": "N", "password": "correct horse battery", "organisation": "O", field: " " * 12}
+    assert client.post("/api/v1/auth/register", json=body).status_code == 422
+
+
+def test_names_are_trimmed_but_passwords_are_not(client):
+    body = {"email": "trim@example.com", "name": " Ada ", "password": " spaced passphrase ", "organisation": " Lab "}
+    h = {"Authorization": f"Bearer {client.post('/api/v1/auth/register', json=body).json()['token']}"}
+    me = client.get("/api/v1/me", headers=h).json()
+    assert me["name"] == "Ada" and me["orgs"][0]["name"] == "Lab"
+    login = {"email": "trim@example.com", "password": " spaced passphrase "}
+    assert client.post("/api/v1/auth/login", json=login).status_code == 200
+    assert client.post("/api/v1/auth/login", json={**login, "password": "spaced passphrase"}).status_code == 401
+    assert client.post("/api/v1/orgs", json={"name": "   "}, headers=h).status_code == 422

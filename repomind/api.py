@@ -29,7 +29,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_validator
 
 from . import __version__
 from .config import settings
@@ -58,11 +58,22 @@ app = FastAPI(title="RepoMind AI", version=__version__, lifespan=lifespan,
 
 
 # ---- schemas ---------------------------------------------------------------
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class RegisterIn(BaseModel):
     email: EmailStr
-    name: str = Field(min_length=1, max_length=100)
+    name: DisplayName
     password: str = Field(min_length=10, max_length=200)
-    organisation: str = Field(min_length=1, max_length=100)
+    organisation: DisplayName
+
+    @field_validator("password")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        # Spaces are fine inside a passphrase, so the password is checked but never trimmed.
+        if not v.strip():
+            raise ValueError("Password cannot be only spaces")
+        return v
 
 
 class LoginIn(BaseModel):
@@ -71,7 +82,7 @@ class LoginIn(BaseModel):
 
 
 class OrgIn(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: DisplayName
 
 
 class MemberIn(BaseModel):
