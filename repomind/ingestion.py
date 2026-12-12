@@ -83,6 +83,28 @@ def _copy_local(source: Path, dest: Path, settings: Settings) -> None:
     shutil.copytree(source, dest, symlinks=True, ignore=ignore)
 
 
+def _drop_unsafe_links(root: Path) -> None:
+    """Remove symbolic links that could make a later step read outside the repository.
+
+    A repository can ship README.md as a link to any path on this machine. Only
+    links to regular files inside the repository are kept; directory links are
+    always removed because they can also form endless loops.
+    """
+    base = root.resolve()
+    for directory, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(directory) / name
+            if not path.is_symlink():
+                continue
+            try:
+                target = path.resolve(strict=True)
+                safe = target.is_file() and target.is_relative_to(base)
+            except (OSError, RuntimeError):  # broken link or link loop
+                safe = False
+            if not safe:
+                path.unlink()
+
+
 def clone(source: str, dest: Path, settings: Settings) -> Repository:
     source = validate_source(source, settings)
     if dest.exists():
@@ -98,6 +120,7 @@ def clone(source: str, dest: Path, settings: Settings) -> Repository:
     else:
         _copy_local(Path(source), dest, settings)
         name = Path(source).name
+    _drop_unsafe_links(dest)
 
     size = _dir_size_mb(dest)
     if size > settings.max_repo_mb:

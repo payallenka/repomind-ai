@@ -28,3 +28,23 @@ def test_source_that_contains_the_workspace_is_not_copied_into_itself(tmp_path, 
 
     assert (repo.path / "app.py").exists()
     assert not (repo.path / "data" / "workspaces").exists()
+
+
+def test_links_that_leave_the_repository_are_dropped(tmp_path, settings):
+    outside = tmp_path / "host-secret.txt"
+    outside.write_text("CANARY\n")
+    source = tmp_path / "repo"
+    (source / "docs").mkdir(parents=True)
+    (source / "docs" / "guide.md").write_text("# Guide\n")
+    (source / "README.md").symlink_to(outside)
+    (source / "requirements.txt").symlink_to("../host-secret.txt")
+    (source / "host").symlink_to(tmp_path, target_is_directory=True)
+    (source / "loop").symlink_to(".", target_is_directory=True)
+    (source / "GUIDE.md").symlink_to("docs/guide.md")
+
+    repo = clone(str(source), settings.workspace_dir / "w", settings)
+
+    assert repo.readme == "" and not repo.all_dependencies
+    links = [p.name for p in repo.path.rglob("*") if p.is_symlink()]
+    assert links == ["GUIDE.md"]  # a link to a file inside the repository is harmless and kept
+    assert "CANARY" not in "".join(p.read_text() for p in repo.path.rglob("*") if p.is_file())
