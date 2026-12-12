@@ -225,11 +225,10 @@ def build_index(root: Path, settings: Settings) -> CodeIndex:
 def _notebook_source(raw: str) -> str:
     import json
     try:
-        nb = json.loads(raw)
-    except ValueError:
-        return ""
-    cells = [c for c in nb.get("cells", []) if c.get("cell_type") == "code"]
-    return "\n\n".join("".join(c.get("source", [])) for c in cells)
+        cells = json.loads(raw)["cells"]
+        return "\n\n".join("".join(c["source"]) for c in cells if isinstance(c, dict) and c.get("cell_type") == "code" and c.get("source"))
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return ""  # not a notebook, whatever its extension says
 
 
 # ---- Python ---------------------------------------------------------------
@@ -267,7 +266,7 @@ def _analyse_python(idx: CodeIndex) -> None:
             continue
         try:
             tree = ast.parse(sf.text, filename=sf.path)
-        except (SyntaxError, ValueError):
+        except (SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nesting too deep for the parser
             idx.py_parse_errors.append(sf.path)
             continue
         idx.py_ast[sf.path] = tree

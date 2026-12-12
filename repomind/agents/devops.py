@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import re
 
-import yaml
-
 from ..models import AgentResult, Kind, Severity
-from .base import TEST_CMD, Agent, AuditContext, ci_files, ci_text
+from .base import TEST_CMD, Agent, AuditContext, ci_files, ci_text, compose_services
 
 
 class DevOpsAgent(Agent):
@@ -52,15 +50,10 @@ class DevOpsAgent(Agent):
             hc = restart = 0
             n = 0
             for t in compose.values():
-                try:
-                    svcs = (yaml.safe_load(t) or {}).get("services") or {}
-                except yaml.YAMLError:
-                    continue
-                for spec in svcs.values():
-                    if isinstance(spec, dict):
-                        n += 1
-                        hc += "healthcheck" in spec
-                        restart += "restart" in spec or "deploy" in spec
+                for spec in compose_services(t).values():
+                    n += 1
+                    hc += "healthcheck" in spec
+                    restart += "restart" in spec or "deploy" in spec
             probes = sum(len(re.findall(r"(liveness|readiness)Probe", t)) for t in k8s.values())
             res.assess("orchestration", 55 + (15 if k8s or helm else 0) + (15 * hc / n if n else 0) + (10 * restart / n if n else 0) + min(10, probes * 3),
                        f"Compose files: {len(compose)} ({n} services, {hc} with healthchecks); Kubernetes manifests: {len(k8s)}; Helm: {'yes' if helm else 'no'}.")

@@ -229,8 +229,8 @@ def _read_manifests(repo: Repository) -> None:
                 elif f in {"go.mod", "Cargo.toml", "pom.xml", "build.gradle", "Gemfile", "composer.json"}:
                     repo.manifests.append(rel)
                     other |= {m.lower() for m in re.findall(r"[A-Za-z0-9_.\-/]+", p.read_text(errors="replace"))[:2000]}
-            except (OSError, ValueError, tomllib.TOMLDecodeError):
-                continue
+            except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+                continue  # not valid, or valid but not shaped like a manifest (a list, a number, endless nesting)
     py -= repo.package_names
     js -= repo.package_names
     if py:

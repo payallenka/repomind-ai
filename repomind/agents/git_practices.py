@@ -32,7 +32,7 @@ class GitAgent(Agent):
             return
         try:
             raw = subprocess.run(["git", "log", "--no-color", "--pretty=format:@@@%H\x1f%ae\x1f%at\x1f%P\x1f%s", "--numstat"],
-                                 cwd=ctx.repo.path, capture_output=True, text=True, timeout=120).stdout
+                                 cwd=ctx.repo.path, capture_output=True, text=True, errors="replace", timeout=120).stdout
         except (OSError, subprocess.TimeoutExpired):
             raw = ""
         commits = []

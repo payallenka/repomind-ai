@@ -13,10 +13,8 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
-import yaml
-
 from ..models import AgentResult, Severity
-from .base import Agent, AuditContext, call_name
+from .base import Agent, AuditContext, call_name, compose_services
 
 COMPONENTS: dict[str, tuple[str, set[str], str]] = {
     # key: (label, dependency names, compose image regex)
@@ -46,15 +44,8 @@ LAYERS = {
 def _compose_services(ctx: AuditContext) -> dict[str, dict]:
     services: dict[str, dict] = {}
     for path, text in ctx.idx.configs.items():
-        name = PurePosixPath(path).name
-        if re.match(r"(docker-)?compose.*\.ya?ml$", name):
-            try:
-                data = yaml.safe_load(text) or {}
-            except yaml.YAMLError:
-                continue
-            for svc, spec in (data.get("services") or {}).items():
-                if isinstance(spec, dict):
-                    services[svc] = {**spec, "_file": path}
+        if re.match(r"(docker-)?compose.*\.ya?ml$", PurePosixPath(path).name):
+            services |= {name: {**spec, "_file": path} for name, spec in compose_services(text).items()}
     return services
 
 

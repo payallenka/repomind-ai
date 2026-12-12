@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
 from ..classifier import Classification
 from ..config import Settings
 from ..ingestion import Repository
@@ -63,6 +65,18 @@ class Route:
     node: ast.FunctionDef | ast.AsyncFunctionDef | None
     framework: str
     params_src: str = ""
+
+
+def compose_services(text: str) -> dict[str, dict[str, Any]]:
+    """Services defined in a compose file. Anything that is not shaped like one yields no services."""
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return {}
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return {}
+    return {str(name): spec for name, spec in services.items() if isinstance(spec, dict)}
 
 
 @dataclass
