@@ -55,7 +55,11 @@ def validate_source(source: str, settings: Settings) -> str:
 
 def _git(args: list[str], cwd: Path | None = None, timeout: int = 60) -> str:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/true"}
-    proc = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    try:
+        proc = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise IngestionError(f"Reading the repository took longer than {timeout} seconds. "
+                             "It may be too large, or GitHub may be slow; try again later.") from exc
     if proc.returncode != 0:
         raise IngestionError(proc.stderr.strip()[-500:] or f"git {args[0]} failed")
     return proc.stdout

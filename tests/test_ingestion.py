@@ -1,9 +1,11 @@
 """Ingestion of awkward and hostile repositories."""
 
+import subprocess
+
 import pytest
 
 from repomind.config import Settings
-from repomind.ingestion import clone
+from repomind.ingestion import IngestionError, clone
 
 
 @pytest.fixture
@@ -48,3 +50,13 @@ def test_links_that_leave_the_repository_are_dropped(tmp_path, settings):
     links = [p.name for p in repo.path.rglob("*") if p.is_symlink()]
     assert links == ["GUIDE.md"]  # a link to a file inside the repository is harmless and kept
     assert "CANARY" not in "".join(p.read_text() for p in repo.path.rglob("*") if p.is_file())
+
+
+def test_clone_timeout_is_explained(tmp_path, settings, monkeypatch):
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr("repomind.ingestion.subprocess.run", slow)
+    settings.clone_timeout_s = 90
+    with pytest.raises(IngestionError, match="longer than 90 seconds"):
+        clone("https://github.com/owner/huge", tmp_path / "w", settings)
