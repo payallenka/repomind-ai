@@ -1,0 +1,108 @@
+"""End-to-end checks of the dashboard in a real browser.
+
+    pip install -e ".[dev,e2e]" && playwright install chromium
+
+Skipped when Playwright is not installed. Set REPOMIND_BROWSER to use an existing
+Chrome or Chromium instead of the one Playwright downloads.
+"""
+
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+playwright = pytest.importorskip("playwright.sync_api")
+expect = playwright.expect
+
+ROOT = Path(__file__).parent.parent
+FIXTURE = Path(__file__).parent / "fixtures" / "clean_service"
+PASSWORD = "correct horse battery"
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {**os.environ, "REPOMIND_DATA_DIR": str(tmp_path_factory.mktemp("browser")), "REPOMIND_ALLOW_LOCAL": "1", "REPOMIND_LLM": "0"}
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "repomind.api:app", "--port", str(port), "--log-level", "warning"], cwd=ROOT, env=env)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"{url}/healthz", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            pytest.fail("server did not start")
+        yield url
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+@pytest.fixture
+def page(server):
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("REPOMIND_BROWSER"))
+        page = browser.new_page()
+        page.goto(server)
+        yield page
+        browser.close()
+
+
+def register(page, email):
+    page.get_by_role("tab", name="Create account").click()
+    page.get_by_label("Email").fill(email)
+    page.get_by_label("Password").fill(PASSWORD)
+    page.locator("#auth-submit").click()
+    expect(page.locator("#app-view")).to_be_visible()
+
+
+def test_nothing_of_one_user_is_left_for_the_next(page):
+    register(page, "first@example.com")
+    page.get_by_label("GitHub repository").fill(str(FIXTURE))
+    page.get_by_role("button", name="Run audit").click()
+    expect(page.locator(".report-head")).to_contain_text("clean_service", timeout=60_000)
+    page.get_by_role("tab", name="Findings").click()
+    page.locator("[data-f=severity]").select_option("low")
+    page.get_by_label("GitHub repository").fill("https://github.com/private/name")
+
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.locator("#auth-view")).to_be_visible()
+    assert "clean_service" not in page.content() and "first@example.com" not in page.content()
+    for field in ("Email", "Password"):
+        expect(page.get_by_label(field)).to_have_value("")
+    assert page.evaluate("localStorage.length") == 0
+
+    register(page, "second@example.com")
+    expect(page.get_by_role("heading", name="Run your first audit")).to_be_visible()
+    expect(page.locator("#audit-list li")).to_have_count(0)
+    expect(page.get_by_label("GitHub repository")).to_have_value("")
+
+
+def test_a_reply_that_arrives_after_sign_out_is_discarded(page):
+    register(page, "slow@example.com")
+    page.get_by_label("GitHub repository").fill(str(FIXTURE))
+    page.get_by_role("button", name="Run audit").click()
+    expect(page.locator(".report-head")).to_be_visible(timeout=60_000)
+
+    held = []
+    page.route(re.compile(r"/api/v1/audits/\w+$"), lambda route: held.append(route))
+    page.locator("#audit-list button").click()
+    page.wait_for_timeout(200)
+    assert held, "the report request should be in flight"
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.locator("#auth-view")).to_be_visible()
+    for route in held:
+        route.continue_()
+    page.wait_for_timeout(2000)    # longer than the polling interval
+    assert "clean_service" not in page.content()
+    assert len(held) == 1, "polling must stop at sign-out"

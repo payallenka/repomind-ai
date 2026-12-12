@@ -13,18 +13,25 @@ const STAGES = [
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 const STATUSES = ["verified", "potential", "unverified", "refuted"];
 
-const state = { token: localStorage.getItem("rm_token"), me: null, audits: [], selected: null, poll: null, tab: "overview", filters: {} };
+const signedOutState = () => ({ token: null, me: null, audits: [], selected: null, poll: null, tab: "overview", filters: {} });
+const state = { ...signedOutState(), token: localStorage.getItem("rm_token") };
+const WELCOME = $("#main").innerHTML;
 
 async function api(path, opts = {}) {
-  const headers = { "Content-Type": "application/json", ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}) };
+  const token = state.token;
+  const headers = { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   const res = await fetch(path, { ...opts, headers });
-  if (res.status === 401 && state.token) { signOut(); throw new Error("Session expired"); }
+  // The user signed out, or someone else signed in, while this was in flight: the reply is not theirs to see.
+  if (state.token !== token) throw new Error("Signed out");
+  if (res.status === 401 && token) { signOut(); throw new Error("Session expired"); }
   if (!res.ok) {
     let msg = `${res.status}`;
     try { const body = await res.json(); msg = Array.isArray(body.detail) ? body.detail.map((d) => d.msg.replace(/^Value error, /, "")).join("; ") : body.detail || msg; } catch {}
     throw new Error(msg);
   }
-  return res.status === 204 ? null : res.json();
+  const data = res.status === 204 ? null : await res.json();
+  if (state.token !== token) throw new Error("Signed out");
+  return data;
 }
 
 // ---------------------------------------------------------------- auth
@@ -47,13 +54,20 @@ $("#auth-form").addEventListener("submit", async (e) => {
     const out = await api(`/api/v1/auth/${authMode}`, { method: "POST", body: JSON.stringify(body) });
     state.token = out.token;
     localStorage.setItem("rm_token", out.token);
+    e.target.reset();
     await boot();
   } catch (err) { $("#auth-error").textContent = err.message; }
 });
 
 function signOut() {
   if (state.token) fetch("/api/v1/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${state.token}` } }).catch(() => {});
-  state.token = null; localStorage.removeItem("rm_token"); clearInterval(state.poll);
+  clearInterval(state.poll);
+  localStorage.removeItem("rm_token");
+  Object.assign(state, signedOutState());
+  // Hiding the page is not enough: the next person to sign in here would find it still filled in.
+  $("#main").innerHTML = WELCOME;
+  for (const sel of ["#audit-list", "#org-select", "#user-name", "#audit-error", "#mode-note"]) $(sel).replaceChildren();
+  $("#audit-form").reset(); $("#auth-form").reset();
   $("#app-view").classList.add("hidden"); $("#session").classList.add("hidden"); $("#auth-view").classList.remove("hidden");
 }
 $("#logout").addEventListener("click", signOut);
@@ -95,13 +109,14 @@ async function select(id) {
   document.querySelectorAll("#audit-list button").forEach((b, i) => b.classList.toggle("selected", state.audits[i]?.id === id));
   const tick = async () => {
     let audit;
-    try { audit = await api(`/api/v1/audits/${id}`); } catch (err) { $("#main").textContent = err.message; return; }
+    try { audit = await api(`/api/v1/audits/${id}`); } catch (err) { if (state.selected === id) $("#main").textContent = err.message; return; }
     if (state.selected !== id) return;
-    if (audit.status === "completed") { clearInterval(state.poll); renderReport(audit); loadAudits(); }
-    else if (audit.status === "failed") { clearInterval(state.poll); renderProgress(audit); loadAudits(); }
+    if (audit.status === "completed") { clearInterval(state.poll); renderReport(audit); loadAudits().catch(() => {}); }
+    else if (audit.status === "failed") { clearInterval(state.poll); renderProgress(audit); loadAudits().catch(() => {}); }
     else renderProgress(audit);
   };
   await tick();
+  if (state.selected !== id) return;  // another audit was opened, or the user signed out, while this loaded
   const a = state.audits.find((x) => x.id === id);
   if (!a || a.status === "queued" || a.status === "running") state.poll = setInterval(tick, 1500);
 }
