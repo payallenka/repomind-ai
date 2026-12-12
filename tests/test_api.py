@@ -76,3 +76,17 @@ def test_org_membership_roles(client):
     assert client.post(f"/api/v1/orgs/{org}/members", json={"email": "dev@example.com"}, headers=h_owner).status_code == 201
     assert client.post(f"/api/v1/orgs/{org}/members", json={"email": "lead@example.com", "role": "admin"}, headers=h_member).status_code == 403
     assert len(client.get(f"/api/v1/orgs/{org}/members", headers=h_member).json()) == 2
+
+
+def test_owner_cannot_be_demoted(client):
+    h_owner, h_admin = register(client, "boss@example.com"), register(client, "deputy@example.com")
+    org = client.get("/api/v1/me", headers=h_owner).json()["orgs"][0]["id"]
+    members = f"/api/v1/orgs/{org}/members"
+    assert client.post(members, json={"email": "deputy@example.com", "role": "admin"}, headers=h_owner).status_code == 201
+
+    for h in (h_admin, h_owner):  # nor can an owner lock themselves out
+        assert client.post(members, json={"email": "Boss@example.com", "role": "member"}, headers=h).status_code == 409
+    roles = {m["email"]: m["role"] for m in client.get(members, headers=h_owner).json()}
+    assert roles == {"boss@example.com": "owner", "deputy@example.com": "admin"}
+    # Other roles can still be changed.
+    assert client.post(members, json={"email": "deputy@example.com", "role": "member"}, headers=h_owner).status_code == 201

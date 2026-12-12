@@ -36,7 +36,7 @@ from .config import settings
 from .ingestion import IngestionError, validate_source
 from .orchestrator import run_audit
 from .rubric import load_rubric
-from .store import Store
+from .store import OwnerProtected, Store
 
 log = logging.getLogger("repomind")
 STATIC = Path(__file__).parent / "static"
@@ -183,7 +183,11 @@ def list_members(org_id: str, user: User) -> list[dict]:
 @app.post("/api/v1/orgs/{org_id}/members", status_code=status.HTTP_201_CREATED)
 def add_member(org_id: str, body: MemberIn, user: User) -> dict:
     require_role(user, org_id, {"owner", "admin"})
-    if not store.add_member(org_id, body.email, body.role):
+    try:
+        found = store.add_member(org_id, body.email, body.role)
+    except OwnerProtected as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The owner's role cannot be changed") from exc
+    if not found:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No user with that email; they must register first")
     return {"email": body.email, "role": body.role}
 

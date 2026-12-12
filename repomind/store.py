@@ -65,6 +65,10 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+class OwnerProtected(Exception):
+    """An owner's role cannot be changed by inviting them again."""
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +148,9 @@ class Store:
             row = c.execute("SELECT id FROM users WHERE email = ?", (email.lower(),)).fetchone()
             if not row:
                 return False
+            current = c.execute("SELECT role FROM memberships WHERE user_id = ? AND org_id = ?", (row["id"], org_id)).fetchone()
+            if current and current["role"] == "owner":
+                raise OwnerProtected
             c.execute("INSERT INTO memberships (user_id, org_id, role) VALUES (?, ?, ?) "
                       "ON CONFLICT (user_id, org_id) DO UPDATE SET role = excluded.role", (row["id"], org_id, role))
         return True
