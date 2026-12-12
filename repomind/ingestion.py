@@ -72,6 +72,17 @@ def _dir_size_mb(path: Path) -> float:
     return total / (1024 * 1024)
 
 
+def _copy_local(source: Path, dest: Path, settings: Settings) -> None:
+    """Copy a local checkout, leaving out the workspace so a copy never descends into itself."""
+    skip_names = shutil.ignore_patterns("node_modules", ".venv", "venv", "__pycache__")
+    skip_paths = {dest.resolve(), settings.workspace_dir.resolve()}
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        return set(skip_names(directory, names)) | {n for n in names if (Path(directory) / n).resolve() in skip_paths}
+
+    shutil.copytree(source, dest, symlinks=True, ignore=ignore)
+
+
 def clone(source: str, dest: Path, settings: Settings) -> Repository:
     source = validate_source(source, settings)
     if dest.exists():
@@ -85,7 +96,7 @@ def clone(source: str, dest: Path, settings: Settings) -> Repository:
               source, str(dest)], timeout=settings.clone_timeout_s)
         name = GITHUB_URL.match(source).group("repo")  # type: ignore[union-attr]
     else:
-        shutil.copytree(source, dest, symlinks=True, ignore=shutil.ignore_patterns("node_modules", ".venv", "venv", "__pycache__"))
+        _copy_local(Path(source), dest, settings)
         name = Path(source).name
 
     size = _dir_size_mb(dest)
