@@ -138,3 +138,62 @@ def test_one_address_cannot_try_many_accounts(client, behind_proxy):
     codes = [client.post("/api/v1/auth/login", json={"email": f"y{i}@example.com", "password": "guess"}, headers=behind_proxy("9.9.9.8")).status_code
              for i in range(51)]
     assert codes[49] == 401 and codes[50] == 429
+
+
+@pytest.fixture
+def idle_queue(client, monkeypatch):
+    """Audits are accepted but never run, so they stay active."""
+    import repomind.api as api
+    monkeypatch.setattr(api.executor, "submit", lambda *a, **k: None)
+    yield api
+    api.store.fail_interrupted()
+
+
+def start(client, headers):
+    return client.post("/api/v1/audits", json={"repo_url": "https://github.com/a/b"}, headers=headers)
+
+
+def test_one_user_cannot_fill_the_queue(client, idle_queue):
+    h = register(client, "busy@example.com")
+    assert [start(client, h).status_code for _ in range(4)] == [202, 202, 202, 429]
+    blocked = start(client, h)
+    assert "3 audits in progress" in blocked.json()["detail"] and int(blocked.headers["Retry-After"]) > 0
+
+
+def test_queue_is_capped_across_accounts(client, idle_queue, monkeypatch):
+    monkeypatch.setattr(idle_queue.settings, "max_active_audits", 4)
+    codes = [start(client, register(client, f"crowd{i}@example.com")).status_code for i in range(6)]
+    assert codes == [202] * 4 + [429] * 2
+
+
+def test_more_accounts_do_not_buy_more_audits(client, idle_queue, behind_proxy, monkeypatch):
+    monkeypatch.setattr(idle_queue.address_audits, "limit", 2)
+    codes = [start(client, {**register(client, f"sock{i}@example.com"), **behind_proxy("9.9.9.7")}).status_code for i in range(3)]
+    assert codes == [202, 202, 429]
+    other = {**register(client, "elsewhere@example.com"), **behind_proxy("1.1.1.2")}
+    assert start(client, other).status_code == 202
+
+
+def test_signups_are_limited_per_address(client, behind_proxy):
+    def sign_up(i, ip):
+        body = {"email": f"signup{i}@example.com", "name": "N", "password": "correct horse battery", "organisation": "O"}
+        return client.post("/api/v1/auth/register", json=body, headers=behind_proxy(ip)).status_code
+    assert [sign_up(i, "9.9.9.6") for i in range(6)] == [201] * 5 + [429]
+    assert sign_up(6, "1.1.1.3") == 201
+
+
+def test_limits_hold_under_parallel_requests(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from repomind.store import AuditLimits, LimitReached, Store
+    store = Store(tmp_path / "db.sqlite3")
+    user = store.create_user("p@example.com", "P", "correct horse battery", "O")
+    limits = AuditLimits(per_user_hour=100, active_per_user=3, active_total=100)
+
+    def attempt(_):
+        try:
+            return bool(store.create_audit(user["org_id"], user["id"], "https://github.com/a/b", limits))
+        except LimitReached:
+            return False
+    with ThreadPoolExecutor(16) as pool:
+        assert sum(pool.map(attempt, range(40))) == 3

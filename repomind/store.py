@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -67,6 +68,19 @@ def _token_hash(token: str) -> str:
 
 class OwnerProtected(Exception):
     """An owner's role cannot be changed by inviting them again."""
+
+
+@dataclass(frozen=True)
+class AuditLimits:
+    per_user_hour: int
+    active_per_user: int
+    active_total: int
+
+
+class LimitReached(Exception):
+    def __init__(self, message: str, retry_after: int):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class Store:
@@ -162,17 +176,26 @@ class Store:
         return [dict(r) for r in rows]
 
     # ---- audits --------------------------------------------------------
-    def create_audit(self, org_id: str, user_id: str, repo_url: str) -> str:
-        aid = uuid.uuid4().hex
+    def create_audit(self, org_id: str, user_id: str, repo_url: str, limits: AuditLimits) -> str:
+        """Queue an audit, or raise LimitReached. Checked and inserted under one write lock,
+        so parallel requests cannot all pass the check."""
+        aid, now = uuid.uuid4().hex, time.time()
+        active = "status IN ('queued', 'running')"
         with self.conn() as c:
-            c.execute("INSERT INTO audits (id, org_id, user_id, repo_url, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)",
-                      (aid, org_id, user_id, repo_url, time.time()))
-        return aid
+            c.execute("BEGIN IMMEDIATE")
 
-    def recent_audit_count(self, user_id: str, seconds: int) -> int:
-        with self.conn() as c:
-            return c.execute("SELECT COUNT(*) FROM audits WHERE user_id = ? AND created_at > ?",
-                             (user_id, time.time() - seconds)).fetchone()[0]
+            def count(where: str, *args: Any) -> int:
+                return c.execute(f"SELECT COUNT(*) FROM audits WHERE {where}", args).fetchone()[0]
+
+            if count("user_id = ? AND created_at > ?", user_id, now - 3600) >= limits.per_user_hour:
+                raise LimitReached(f"Limit of {limits.per_user_hour} audits per hour reached", retry_after=600)
+            if count(f"user_id = ? AND {active}", user_id) >= limits.active_per_user:
+                raise LimitReached(f"You already have {limits.active_per_user} audits in progress; wait for one to finish", retry_after=30)
+            if count(active) >= limits.active_total:
+                raise LimitReached("The audit queue is full; try again in a few minutes", retry_after=120)
+            c.execute("INSERT INTO audits (id, org_id, user_id, repo_url, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)",
+                      (aid, org_id, user_id, repo_url, now))
+        return aid
 
     def append_progress(self, audit_id: str, event: dict[str, Any]) -> None:
         with self._lock, self.conn() as c:

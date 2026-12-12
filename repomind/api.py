@@ -35,7 +35,7 @@ from .ingestion import IngestionError, validate_source
 from .orchestrator import run_audit
 from .ratelimit import SlidingWindow, client_network
 from .rubric import load_rubric
-from .store import OwnerProtected, Store
+from .store import AuditLimits, LimitReached, OwnerProtected, Store
 
 log = logging.getLogger("repomind")
 STATIC = Path(__file__).parent / "static"
@@ -130,14 +130,28 @@ def healthz() -> dict:
     return {"status": "ok", "version": __version__}
 
 
+# Per address, so that opening more accounts does not buy more audits.
+signups = SlidingWindow(limit=settings.signups_per_hour, window_s=3600)
+address_audits = SlidingWindow(limit=settings.audits_per_hour, window_s=3600)
+
+
+def too_many(message: str, retry_after: int) -> HTTPException:
+    return HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, message, headers={"Retry-After": str(retry_after)})
+
+
 @app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
-def register(body: RegisterIn) -> dict:
+def register(body: RegisterIn, request: Request) -> dict:
+    address = client_network(request, settings.proxy_hops)
+    if address and signups.exceeded(address):
+        raise too_many("Too many new accounts from this network; try again later", 3600)
     try:
         user = store.create_user(body.email, body.name, body.password, body.organisation)
     except Exception as exc:  # sqlite3.IntegrityError on duplicate email
         if "UNIQUE" in str(exc):
             raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered") from exc
         raise
+    if address:
+        signups.record(address)
     return {"token": store.create_session(user["id"], settings.token_ttl_hours), "user": user}
 
 
@@ -153,8 +167,7 @@ def login(body: LoginIn, request: Request) -> dict:
     address = client_network(request, settings.proxy_hops)
     account = f"{body.email.lower()}|{address}"
     if account_failures.exceeded(account) or (address and address_failures.exceeded(address)):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many failed sign-in attempts; try again later",
-                            headers={"Retry-After": str(LOGIN_WINDOW_S)})
+        raise too_many("Too many failed sign-in attempts; try again later", LOGIN_WINDOW_S)
     uid = store.authenticate(body.email, body.password)
     if uid is None:
         account_failures.record(account)
@@ -217,15 +230,22 @@ def _execute(audit_id: str, source: str) -> None:
 
 
 @app.post("/api/v1/audits", status_code=status.HTTP_202_ACCEPTED)
-def start_audit(body: AuditIn, user: User) -> dict:
+def start_audit(body: AuditIn, user: User, request: Request) -> dict:
     org_id = body.org_id or (user["orgs"][0]["id"] if user["orgs"] else None)
     if org_id is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Create an organisation first")
     require_role(user, org_id, {"owner", "admin", "member"})
-    if store.recent_audit_count(user["id"], 3600) >= settings.audits_per_hour:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Limit of {settings.audits_per_hour} audits per hour reached",
-                            headers={"Retry-After": "600"})
-    audit_id = store.create_audit(org_id, user["id"], body.repo_url)
+    address = client_network(request, settings.proxy_hops)
+    if address and address_audits.exceeded(address):
+        raise too_many("Too many audits from this network in the last hour; try again later", 600)
+    limits = AuditLimits(per_user_hour=settings.audits_per_hour, active_per_user=settings.max_active_audits_per_user,
+                         active_total=settings.max_active_audits)
+    try:
+        audit_id = store.create_audit(org_id, user["id"], body.repo_url, limits)
+    except LimitReached as exc:
+        raise too_many(str(exc), exc.retry_after) from exc
+    if address:
+        address_audits.record(address)
     executor.submit(_execute, audit_id, body.repo_url)
     return {"id": audit_id, "status": "queued"}
 

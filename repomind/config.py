@@ -71,6 +71,9 @@ class Settings:
     # Service.
     audit_workers: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_AUDIT_WORKERS", "2")))
     audits_per_hour: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_AUDITS_PER_HOUR", "20")))
+    max_active_audits: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_MAX_ACTIVE_AUDITS", "20")))
+    max_active_audits_per_user: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_MAX_ACTIVE_AUDITS_PER_USER", "3")))
+    signups_per_hour: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_SIGNUPS_PER_HOUR", "5")))  # per address
     proxy_hops: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_PROXY_HOPS", "0")))  # trusted reverse proxies in front
     token_ttl_hours: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_TOKEN_TTL_HOURS", "72")))
 
