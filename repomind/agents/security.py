@@ -7,49 +7,19 @@ from __future__ import annotations
 import ast
 import json
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
+from ..external import run_tool, tool
 from ..models import AgentResult, Kind, Severity
+from ..secret_scan import ENV_FILE
 from .base import Agent, AuditContext, call_name
 
-SECRET_PATTERNS = {
-    "AWS access key": r"AKIA[0-9A-Z]{16}",
-    "GitHub token": r"gh[pousr]_[A-Za-z0-9]{36,}",
-    "OpenAI key": r"sk-(proj-)?[A-Za-z0-9_-]{32,}",
-    "Anthropic key": r"sk-ant-[A-Za-z0-9_-]{32,}",
-    "Google API key": r"AIza[0-9A-Za-z_-]{35}",
-    "Slack token": r"xox[baprs]-[A-Za-z0-9-]{10,}",
-    "Stripe key": r"sk_live_[0-9a-zA-Z]{24,}",
-    "Private key": r"-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
-    "Hard-coded credential": r"(?i)\b(password|passwd|secret|api_key|apikey|secret_key|access_token|auth_token)\b\s*[:=]\s*['\"][^'\"\s{}$<>]{8,}['\"]",
-}
-PLACEHOLDER = re.compile(r"(?i)(change.?me|your[_-]|example|placeholder|dummy|xxx+|\*\*\*|test|fake|sample|<.*>|\$\{|os\.environ|getenv|process\.env)")
 SENSITIVE = re.compile(r"(?i)(password|passwd|secret|token|api_key|apikey|authorization|credit_card|ssn)")
 SQL_WORDS = re.compile(r"(?i)\b(select|insert|update|delete)\b.+\b(from|into|set|where)\b")
 BANDIT_MAP = {"B105": "secrets", "B106": "secrets", "B107": "secrets", "B608": "injection", "B602": "injection",
               "B605": "injection", "B604": "injection", "B307": "injection", "B102": "injection", "B301": "insecure_config",
               "B506": "insecure_config", "B501": "insecure_config", "B201": "insecure_config", "B104": "insecure_config",
               "B303": "password_storage", "B324": "password_storage", "B311": "insecure_config", "B108": "insecure_config"}
-
-
-def tool(name: str) -> str | None:
-    """Locate a CLI tool on PATH or next to the running interpreter (virtualenv bin/)."""
-    found = shutil.which(name)
-    if found:
-        return found
-    local = Path(sys.executable).parent / name
-    return str(local) if local.exists() else None
-
-
-def _run(cmd: list[str], timeout: int = 300) -> subprocess.CompletedProcess | None:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
 
 
 class SecurityAgent(Agent):
@@ -68,37 +38,25 @@ class SecurityAgent(Agent):
         tools_used = []
 
         # ---- secrets -----------------------------------------------------
-        secrets: dict[tuple[str, int], tuple[str, str]] = {}
-        if tool("gitleaks"):
+        scan = ctx.secrets
+        if scan.used_gitleaks:
             tools_used.append("gitleaks")
-            for path, line, rule, src in self._gitleaks(ctx):
-                secrets[(path, line)] = (rule, src)
-        for label, rx in SECRET_PATTERNS.items():
-            for f, ln, text in idx.text_search(rx, include_tests=True, limit=40):
-                if label == "Hard-coded credential" and PLACEHOLDER.search(text):
-                    continue
-                secrets.setdefault((f, ln), (label, "tool:pattern"))
-        env_committed = [p for p in idx.configs if re.search(r"(^|/)\.env(\.(local|prod|production|dev|development|staging))?$", p)]
-        for p in env_committed:
-            for i, line in enumerate(idx.configs[p].splitlines(), 1):
-                m = re.match(r"\s*(?:export\s+)?(\w*(SECRET|PASSWORD|TOKEN|API_KEY|PRIVATE_KEY|ACCESS_KEY)\w*)\s*=\s*['\"]?([^'\"\s#]*)", line, re.I)
-                if m and len(m.group(3)) >= 8 and not PLACEHOLDER.search(m.group(3)) and not re.fullmatch(r"(?i)changethis|secret|password\d*", m.group(3)):
-                    secrets.setdefault((p, i), (f"Real-looking {m.group(1)} in committed {p}", "tool:pattern"))
-        res.facts["committed_env_files"] = env_committed
+        res.facts["committed_env_files"] = [p for p in idx.configs if ENV_FILE.search(p)]
+
         def non_prod(f: str) -> bool:
             return bool(re.search(r"(test|spec|fixture|example|sample|mock|demo|tutorial)", f, re.I)) or f.endswith((".md", ".rst", ".txt")) \
                 or (f in idx.files and idx.files[f].non_production) or bool(re.match(r"docs?/", f))
-        ranked = sorted(secrets.items(), key=lambda kv: non_prod(kv[0][0]))       # production hits first
-        real = sum(1 for (f, _ln) in secrets if not non_prod(f))
-        for (f, ln), (label, src) in ranked[:15]:
-            in_test = non_prod(f)
-            res.find("secrets", f"{label} in {f}", Severity.low if in_test else Severity.critical,
+        ranked = sorted(scan.hits, key=lambda h: non_prod(h.file))       # production hits first
+        real = sum(1 for h in scan.hits if not non_prod(h.file))
+        for hit in ranked[:15]:
+            in_test = non_prod(hit.file)
+            res.find("secrets", f"{hit.label} in {hit.file}", Severity.low if in_test else Severity.critical,
                      "A credential-like value is committed to the repository" + (" (test, example or documentation file)." if in_test else
                      ". Anyone with read access, and the full git history, has it."),
                      "Revoke and rotate the credential, remove it from history, and load it from the environment or a secret manager.",
-                     [ctx.ev(f, ln)], source=src, confidence=0.9 if src != "tool:pattern" else 0.8)
-        res.assess("secrets", max(0, 95 - 35 * real - min(10, len(secrets) - real)),
-                   f"{len(secrets)} secret candidates ({real} outside tests); scanners: {', '.join(tools_used + ['patterns'])}.")
+                     [ctx.ev(hit.file, hit.line)], source=hit.source, confidence=0.9 if hit.source != "tool:pattern" else 0.8)
+        res.assess("secrets", max(0, 95 - 35 * real - min(10, len(scan.hits) - real)),
+                   f"{len(scan.hits)} secret candidates ({real} outside tests); scanners: {', '.join(tools_used + ['patterns'])}.")
 
         # ---- bandit ------------------------------------------------------
         bandit_by_param: dict[str, int] = {}
@@ -289,32 +247,8 @@ class SecurityAgent(Agent):
         res.facts["tools"] = tools_used
 
     # ---- tool wrappers ----------------------------------------------------
-    def _gitleaks(self, ctx: AuditContext) -> list[tuple[str, int, str, str]]:
-        with tempfile.TemporaryDirectory() as tmp:
-            report = Path(tmp) / "gl.json"
-            mode = ["git"] if ctx.repo.has_history else ["dir"]
-            proc = _run([tool("gitleaks") or "gitleaks", *mode, str(ctx.repo.path), "--report-format", "json", "--report-path", str(report),
-                         "--no-banner", "--exit-code", "0", "--redact"], timeout=240)
-            if proc is None or not report.exists():
-                proc = _run([tool("gitleaks") or "gitleaks", "detect", "--source", str(ctx.repo.path), "--report-format", "json",
-                             "--report-path", str(report), "--no-banner", "--exit-code", "0", "--redact"], timeout=240)
-            if not report.exists():
-                return []
-            try:
-                data = json.loads(report.read_text() or "[]")
-            except ValueError:
-                return []
-        out = []
-        for item in data:
-            f = item.get("File", "")
-            if f.startswith(str(ctx.repo.path)):
-                f = str(Path(f).relative_to(ctx.repo.path))
-            if f in ctx.idx.files or f in ctx.idx.configs:
-                out.append((f, int(item.get("StartLine", 1)), item.get("Description") or item.get("RuleID", "secret"), "tool:gitleaks"))
-        return out
-
     def _bandit(self, ctx: AuditContext) -> list[dict]:
-        proc = _run([tool("bandit") or "bandit", "-r", str(ctx.repo.path), "-f", "json", "-q",
+        proc = run_tool([tool("bandit") or "bandit", "-r", str(ctx.repo.path), "-f", "json", "-q",
                      "-x", ",".join(str(ctx.repo.path / d) for d in ("tests", "test", ".venv", "venv", "node_modules"))], timeout=300)
         if proc is None or not proc.stdout.strip():
             return []

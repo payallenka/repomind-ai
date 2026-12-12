@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from .config import PROVIDERS, Settings
 from .models import AgentResult, Evidence, Finding, Severity
+from .secret_scan import Masker
 
 if TYPE_CHECKING:
     from .agents.base import Agent, AuditContext
@@ -144,6 +145,8 @@ QUOTA_SPENT = re.compile(r"per day|\b[TR]PD\b|insufficient_quota", re.I)
 
 
 class LLMClient:
+    masker = Masker(())     # replaced per audit; every prompt passes through it
+
     def __init__(self, settings: Settings):
         self.settings = settings
         self.provider = settings.llm_provider
@@ -192,6 +195,7 @@ class LLMClient:
         return RuntimeError("model declined the request")
 
     def _call(self, user: str, schema: dict[str, Any], max_tokens: int = 16000) -> dict[str, Any]:
+        user = self.masker.mask(user)
         with self._slots:
             if self.provider == "anthropic":
                 return self._call_anthropic(user, schema, max_tokens)

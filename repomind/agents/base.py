@@ -19,6 +19,7 @@ from ..knowledge import KnowledgeIndex
 from ..models import AgentResult, Evidence
 from ..redact import redact
 from ..rubric import Rubric
+from ..secret_scan import Masker, SecretScan, scan
 
 if TYPE_CHECKING:
     from ..llm import LLMClient
@@ -116,6 +117,14 @@ class AuditContext:
             snippet = self.idx.snippet(file, line) if end is None else "\n".join(
                 self.idx.snippet(file, ln) for ln in range(line, min(end, line + 8) + 1))
         return Evidence(file=file, line_start=line, line_end=end or line, snippet=snippet, note=note)
+
+    @cached_property
+    def secrets(self) -> SecretScan:
+        return scan(self.repo.path, self.repo.has_history, self.idx)
+
+    @cached_property
+    def masker(self) -> Masker:
+        return Masker(self.secrets.values)
 
     # ---- shared analyses (computed once, lazily, thread-safe enough for reads) ----
     @cached_property

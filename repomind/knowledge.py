@@ -15,6 +15,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .intelligence import CodeIndex
+from .secret_scan import ENV_FILE
 
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _WINDOW = 60
@@ -86,6 +87,8 @@ class KnowledgeIndex:
                     continue
                 self._add(sf.path, s, e, "", lines)
         for path, text in self.idx.configs.items():
+            if ENV_FILE.search(path):
+                continue  # nothing to review in it but credentials
             if path.endswith((".md", ".rst", ".txt", ".json")) and not path.lower().startswith("readme"):
                 continue
             lines = text.splitlines()

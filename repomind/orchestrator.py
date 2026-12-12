@@ -117,6 +117,8 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
         waves = _waves(agents)
         # Warm shared analyses once, before agents read them concurrently.
         _ = ctx.parents, ctx.routes, ctx.llm_calls, ctx.llm_functions
+        if llm is not None:
+            llm.masker = ctx.masker
         done(" -> ".join("[" + ", ".join(a.name for a in w) + "]" for w in waves))
 
         done = stage("agents")
@@ -155,7 +157,7 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
         report = _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, ctx, settings,
                          critic_log, repro_log, timings, started, llm, llm_error)
         done()
-        return report
+        return ctx.masker.mask_tree(report)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

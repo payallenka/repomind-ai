@@ -53,14 +53,15 @@ def check_evidence(f: Finding, ctx: AuditContext) -> tuple[bool, list[str]]:
                 notes.append(f"cited file {ev.file} does not exist")
                 ok = False
                 continue
-        lines = text.splitlines()
+        # The model saw masked code, so its quotes are compared with masked code.
+        lines = ctx.masker.mask(text).splitlines()
         if ev.line_start is not None and not (1 <= ev.line_start <= max(1, len(lines))):
             notes.append(f"line {ev.line_start} is outside {ev.file} ({len(lines)} lines)")
             ok = False
             continue
         if not ev.snippet or not ev.line_start:
             continue
-        wanted = _quote_lines(ev.snippet)
+        wanted = _quote_lines(ctx.masker.mask(ev.snippet))
         if not wanted:
             continue
         first = wanted[0]
