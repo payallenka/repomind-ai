@@ -168,10 +168,10 @@ every read is scoped to the caller's memberships.
 | Method | Path | |
 |---|---|---|
 | POST | `/api/v1/auth/register` | `{email, name, password, organisation}` → token |
-| POST | `/api/v1/auth/login` | `{email, password}` → token (throttled after repeated failures) |
+| POST | `/api/v1/auth/login` | `{email, password}` → token (throttled per account and address after repeated failures) |
 | GET | `/api/v1/me` | User and organisations |
-| POST | `/api/v1/orgs` · GET/POST `/api/v1/orgs/{id}/members` | Organisation management (owner/admin add members) |
-| POST | `/api/v1/audits` | `{repo_url, org_id?}` → `202 {id}` (rate limited per user) |
+| POST | `/api/v1/orgs` · GET/POST `/api/v1/orgs/{id}/members` | Organisation management (owner/admin add members; the owner's role is fixed) |
+| POST | `/api/v1/audits` | `{repo_url, org_id?}` → `202 {id}` (limited per user, per address and by queue size; `429` with `Retry-After`) |
 | GET | `/api/v1/audits` · `/api/v1/audits/{id}` | History; status, live progress events and the full report |
 | GET | `/api/v1/rubric` | The active rubric |
 
@@ -179,14 +179,28 @@ every read is scoped to the caller's memberships.
 
 Settings are environment variables (see [.env.example](.env.example)): `REPOMIND_DATA_DIR`, `REPOMIND_RUBRIC`,
 `REPOMIND_LLM`, `REPOMIND_LLM_PROVIDER`, `REPOMIND_MODEL`, `REPOMIND_LLM_BASE_URL`, `REPOMIND_LLM_API_KEY`, `REPOMIND_EFFORT`, `REPOMIND_SANDBOX`, `REPOMIND_AUDIT_WORKERS`,
-`REPOMIND_AUDITS_PER_HOUR`, `REPOMIND_MAX_REPO_MB`, `REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`,
+`REPOMIND_AUDITS_PER_HOUR`, `REPOMIND_MAX_ACTIVE_AUDITS`, `REPOMIND_MAX_ACTIVE_AUDITS_PER_USER`, `REPOMIND_SIGNUPS_PER_HOUR`, `REPOMIND_PROXY_HOPS`, `REPOMIND_MAX_REPO_MB`, `REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`,
 `REPOMIND_ALLOW_LOCAL` (accept local paths; development only).
+
+### Behind a reverse proxy
+
+Set `REPOMIND_PROXY_HOPS` to the number of proxies in front of the app (usually `1` on a hosting platform). Without it
+RepoMind cannot tell visitors apart, so the per-address limits on sign-in, sign-up and audits are off; the per-user and
+queue limits still apply. Do not set it higher than the real number, or callers can forge their address.
+
+### Untrusted repositories
+
+- Links that point outside the repository are removed before anything is read.
+- Credentials found in a repository are reported by file and line. Their values are masked in reports and in prompts
+  sent to the model provider. Masking is pattern-based, so an unusual secret format can still get through.
+- Files that cannot be parsed are skipped.
 
 ## Development
 
 ```bash
 pytest -q          # engine unit tests, end-to-end audit of tests/fixtures/flawed_genai_app, API + tenant isolation, stubbed LLM layer and provider client
 ruff check repomind tests scripts
+pip install -e ".[e2e]" && playwright install chromium   # enables the browser tests in tests/test_browser.py
 python scripts/smoke_test.py http://127.0.0.1:8000   # full user flow against a running server (local or deployed)
 ```
 
