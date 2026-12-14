@@ -306,5 +306,10 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.get("/", include_in_schema=False)
-def index() -> FileResponse:
+def home() -> FileResponse:
+    return FileResponse(STATIC / "home.html")
+
+
+@app.get("/app", include_in_schema=False)
+def dashboard() -> FileResponse:
     return FileResponse(STATIC / "index.html")

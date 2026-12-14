@@ -53,7 +53,7 @@ def page(server):
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("REPOMIND_BROWSER"))
         page = browser.new_page()
-        page.goto(server)
+        page.goto(f"{server}/app")
         yield page
         browser.close()
 
@@ -119,3 +119,15 @@ def test_guest_option_survives_an_expired_session(page):
     page.evaluate("localStorage.setItem('rm_token', 'expired')")
     page.reload()
     expect(page.get_by_role("button", name="Guest login")).to_be_visible()
+
+
+def test_homepage_leads_into_the_app(page, server):
+    page.goto(server)
+    page.get_by_role("link", name="Create account").first.click()
+    expect(page.locator("#auth-submit")).to_have_text("Create account")
+    page.goto(server)
+    page.get_by_role("link", name="Try it as a guest").click()
+    expect(page.locator("#app-view")).to_be_visible()
+    page.goto(server)
+    expect(page.get_by_role("link", name="Open dashboard").first).to_be_visible()
+    expect(page.get_by_role("link", name="Try it as a guest")).to_be_hidden()

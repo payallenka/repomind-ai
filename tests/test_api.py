@@ -200,7 +200,14 @@ def test_limits_hold_under_parallel_requests(tmp_path):
 
 
 def test_browsers_revalidate_the_page_and_its_assets(client):
-    for path in ("/", "/static/styles.css", "/static/app.js"):
+    for path in ("/", "/app", "/static/styles.css", "/static/app.js"):
         r = client.get(path)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
     assert client.get(path, headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+
+
+def test_homepage_lists_the_rubric_as_it_is(client):
+    page = client.get("/").text
+    for category in client.get("/api/v1/rubric").json()["categories"]:
+        row = next((line for line in page.splitlines() if f'<th scope="row">{category["name"]}</th>' in line), "")
+        assert f'{category["weight"]:g}%' in row, category["name"]

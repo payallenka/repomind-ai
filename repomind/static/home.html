@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RepoMind AI: engineering audits for GitHub repositories</title>
+  <meta name="description" content="Paste a GitHub URL and get a scored engineering report, with the file and line behind its findings.">
+  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <link rel="stylesheet" href="/static/home.css">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+</head>
+<body class="home">
+  <header class="topbar">
+    <a class="brand" href="/"><span class="logo">◆</span> RepoMind <span class="muted">AI</span></a>
+    <nav aria-label="Main">
+      <a class="wide" href="#how">How it works</a>
+      <a class="wide" href="#use">Ways to use it</a>
+      <a class="wide" href="https://github.com/payallenka/repomind-ai">GitHub</a>
+      <a class="button" href="/app" data-account>Sign in</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+    <div class="waves" aria-hidden="true">
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 170C240 75 480 75 720 170S1200 265 1440 170S1920 75 2160 170S2640 265 2880 170V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 310C240 200 480 200 720 310S1200 420 1440 310S1920 200 2160 310S2640 420 2880 310V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 450C240 360 480 360 720 450S1200 540 1440 450S1920 360 2160 450S2640 540 2880 450V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 590C240 490 480 490 720 590S1200 690 1440 590S1920 490 2160 590S2640 690 2880 590V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 730C240 660 480 660 720 730S1200 800 1440 730S1920 660 2160 730S2640 800 2880 730V900H0Z"/></svg>
+    </div>
+      <div class="hero-inner">
+        <div>
+          <h1>Engineering audits that show you the code</h1>
+          <p class="lead">Paste a GitHub URL. RepoMind reviews the repository across twelve areas and returns a scored report, with what to fix first and the lines to look at.</p>
+          <div class="cta">
+            <a class="button primary signed-out" href="/app#register">Create account</a>
+            <a class="button guest-link hidden signed-out" href="/app#guest">Try it as a guest</a>
+            <a class="button primary signed-in hidden" href="/app">Open dashboard</a>
+          </div>
+        </div>
+        <!-- Real output: the audit of tests/fixtures/flawed_genai_app -->
+        <figure class="sample">
+          <div class="sample-file"><span>app/db.py</span><span>line 7</span></div>
+          <pre class="sample-code" tabindex="0" aria-label="Excerpt of app/db.py"><code><span data-n="4">def get_user(user_id):</span><span data-n="5">    conn = sqlite3.connect("app.db")</span><span data-n="6">    cur = conn.cursor()</span><span data-n="7" class="hit">    cur.execute(f"SELECT * FROM users WHERE id = {user_id}")</span><span data-n="8">    return cur.fetchone()</span></code></pre>
+          <figcaption>
+            <div class="sample-tags"><span class="sev high">high</span><span class="status verified">verified</span><span>Security agent, 95% confidence</span></div>
+            <strong>SQL built from string interpolation</strong>
+            <p>Use parameterised queries (placeholders + parameters) or the ORM's query builder.</p>
+            <small>A finding from the audit of a sample app</small>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="how" class="band">
+      <h2>What happens to your repository</h2>
+      <ol class="steps">
+        <li><h3>It is cloned and mapped</h3><p>RepoMind reads the code, traces how files depend on each other and works out what kind of project it is.</p></li>
+        <li><h3>Twelve agents review it</h3><p>Each covers one area. They combine static analysis with an optional AI review and share what they learn.</p></li>
+        <li><h3>Findings are challenged</h3><p>Cited files and lines are checked against the repository. A finding that cites code that isn't there never affects the score.</p></li>
+        <li><h3>You get a report</h3><p>A score per area, the fixes that matter most, an architecture diagram and the evidence for each finding.</p></li>
+      </ol>
+    </section>
+
+    <section class="band split">
+      <div>
+        <h2>What it scores</h2>
+        <p>Areas that don't apply are left out and their weight is shared among the rest, so a library isn't marked down for having no database.</p>
+      </div>
+      <table class="areas">
+        <thead><tr><th scope="col">Area</th><th scope="col">Looks at</th><th scope="col" class="num">Weight</th></tr></thead>
+        <tbody>
+        <tr><th scope="row">System design and architecture</th><td>Service boundaries, coupling, layering</td><td class="num">15%</td></tr>
+        <tr><th scope="row">AI and GenAI engineering</th><td>Retrieval, prompts, guardrails, evaluation</td><td class="num">15%</td></tr>
+        <tr><th scope="row">Code quality</th><td>Complexity, duplication, naming, types</td><td class="num">10%</td></tr>
+        <tr><th scope="row">Backend engineering</th><td>API design, authentication, validation</td><td class="num">10%</td></tr>
+        <tr><th scope="row">Scalability and performance</th><td>Blocking calls, N+1 queries, unbounded reads</td><td class="num">10%</td></tr>
+        <tr><th scope="row">Security</th><td>Leaked secrets, injection, unsafe settings</td><td class="num">10%</td></tr>
+        <tr><th scope="row">Testing and reliability</th><td>Test levels, edge cases, tests run in CI</td><td class="num">8%</td></tr>
+        <tr><th scope="row">Database engineering</th><td>Schema, indexes, migrations, transactions</td><td class="num">5%</td></tr>
+        <tr><th scope="row">Deployment and DevOps</th><td>Docker, CI stages, health checks</td><td class="num">5%</td></tr>
+        <tr><th scope="row">Innovation and complexity</th><td>What goes beyond a tutorial project</td><td class="num">5%</td></tr>
+        <tr><th scope="row">Git and development practices</th><td>Commit messages, size of changes</td><td class="num">4%</td></tr>
+        <tr><th scope="row">Documentation</th><td>README, setup steps, API docs</td><td class="num">3%</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="use" class="band">
+      <h2>Ways to use it</h2>
+      <div class="way">
+        <div><h3>In the browser</h3><p>The quickest way to try it. No installation needed.</p></div>
+        <ol>
+          <li><a href="/app#register">Create an account</a><span class="guest-link hidden">, or <a href="/app#guest">continue as a guest</a></span>.</li>
+          <li>Paste the URL of a public GitHub repository and choose <b>Run audit</b>.</li>
+          <li>Follow the progress, then start with <b>Highest-impact fixes</b> in the report.</li>
+        </ol>
+      </div>
+      <div class="way">
+        <div><h3>On the command line</h3><p>Audit a GitHub URL or a folder on your machine, including private code. Needs Python 3.11 or later, and git.</p></div>
+        <pre tabindex="0"><code>pip install git+https://github.com/payallenka/repomind-ai
+
+repomind audit https://github.com/owner/repo
+repomind audit ./my-project --local --out report.json</code></pre>
+      </div>
+      <div class="way">
+        <div><h3>In GitHub Actions</h3><p>Check every push. The job fails when the score drops below the number you choose.</p></div>
+        <pre tabindex="0"><code># .github/workflows/audit.yml
+name: audit
+on: [push, pull_request]
+jobs:
+  repomind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install git+https://github.com/payallenka/repomind-ai
+      - run: repomind audit . --local --fail-under 70</code></pre>
+      </div>
+      <div class="way">
+        <div><h3>From your own tools</h3><p>Start audits and read reports over HTTP. See the <a href="/api/docs">API reference</a> for every endpoint.</p></div>
+        <pre tabindex="0"><code># 1. Sign in. The reply contains your token.
+curl <span data-origin>http://localhost:8000</span>/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "you@company.com", "password": "..."}'
+
+# 2. Start an audit. The reply contains its id.
+curl <span data-origin>http://localhost:8000</span>/api/v1/audits \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"repo_url": "https://github.com/owner/repo"}'
+
+# 3. Read the status, and the report once it is done.
+curl <span data-origin>http://localhost:8000</span>/api/v1/audits/$AUDIT_ID \
+  -H "Authorization: Bearer $TOKEN"</code></pre>
+      </div>
+      <div class="way">
+        <div><h3>On your own server</h3><p>Run the whole app with Docker. For AI review, put <code>REPOMIND_LLM=1</code> and <code>GROQ_API_KEY</code> in a <code>.env</code> file. Groq has a free tier.</p></div>
+        <pre tabindex="0"><code>git clone https://github.com/payallenka/repomind-ai
+cd repomind-ai
+docker compose up --build</code></pre>
+      </div>
+    </section>
+
+    <section class="band split">
+      <h2>Good to know</h2>
+      <dl class="notes-list">
+        <dt>Treat the score as a guide</dt><dd>It points you to areas worth reading. It is still being calibrated, so don't use it to rank people or projects.</dd>
+        <dt>Check “potential” findings yourself</dt><dd>“Verified” means a tool or a check confirmed the evidence. “Potential” means the code exists but the problem is a judgement.</dd>
+        <dt>Python gets the deepest review</dt><dd>JavaScript and TypeScript get lighter, pattern-based checks.</dd>
+        <dt>AI review sends code to a provider</dt><dd>When it is on, excerpts go to the configured AI provider. Secrets that RepoMind recognises are masked first.</dd>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>RepoMind AI</span>
+    <a href="https://github.com/payallenka/repomind-ai">Source on GitHub</a>
+    <a href="/api/docs">API reference</a>
+  </footer>
+  <script type="module" src="/static/home.js"></script>
+</body>
+</html>

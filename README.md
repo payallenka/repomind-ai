@@ -56,7 +56,7 @@ pip install -e ".[dev]"
 repomind audit https://github.com/owner/repo --out report.json
 repomind audit ./some/local/checkout --local
 
-# Web app (dashboard at http://127.0.0.1:8000, API docs at /api/docs)
+# Web app (homepage at http://127.0.0.1:8000, dashboard at /app, API docs at /api/docs)
 repomind serve
 ```
 

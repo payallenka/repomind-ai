@@ -66,7 +66,11 @@ async function offerGuest() {
     e.target.disabled = false;
   });
 }
-offerGuest();
+// The homepage links to /app#guest and /app#register.
+const entry = location.hash.slice(1);
+if (entry) history.replaceState(null, "", location.pathname);
+if (entry === "register") $("[data-auth=register]").click();
+offerGuest().then(() => { if (entry === "guest" && !state.token) $("#guest-signin").click(); });
 
 $("#auth-form").addEventListener("submit", async (e) => {
   e.preventDefault();
