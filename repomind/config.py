@@ -41,7 +41,7 @@ PROVIDERS: dict[str, dict] = {
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_DATA_DIR", ROOT / "data")))
-    rubric_path: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_RUBRIC", ROOT / "config" / "rubric.yaml")))
+    rubric_path: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_RUBRIC", Path(__file__).with_name("rubric.yaml"))))
 
     # LLM layer. Off unless explicitly enabled, so audits are deterministic by default.
     # Any provider in PROVIDERS works; empty values below take that provider's defaults.

@@ -10,12 +10,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY repomind ./repomind
-COPY config ./config
 RUN pip install --no-cache-dir .
 
 RUN useradd --create-home --uid 1000 repomind && mkdir -p /data && chown repomind /data
 USER repomind
-ENV REPOMIND_DATA_DIR=/data REPOMIND_RUBRIC=/app/config/rubric.yaml PYTHONUNBUFFERED=1
+ENV REPOMIND_DATA_DIR=/data PYTHONUNBUFFERED=1
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
 CMD ["uvicorn", "repomind.api:app", "--host", "0.0.0.0", "--port", "8000"]

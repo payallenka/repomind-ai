@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 include = ["repomind*"]
 
 [tool.setuptools.package-data]
-repomind = ["static/*"]
+repomind = ["static/*", "rubric.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

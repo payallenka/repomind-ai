@@ -109,7 +109,7 @@ time limits. Dependency installation is the only step with network access.
 
 ## Scoring
 
-The rubric is in [config/rubric.yaml](config/rubric.yaml) (12 categories, weights summing to 100, ~100 parameters)
+The rubric is in [repomind/rubric.yaml](repomind/rubric.yaml) (12 categories, weights summing to 100, ~100 parameters)
 and can be edited freely. It is validated on load.
 
 - **Parameter scores (0–100)** come from measurements, e.g. annotation coverage, complexity distribution, test-to-code
@@ -224,6 +224,17 @@ developed against it. The benchmark covers static analysis only; findings from t
 
 ```bash
 repomind audit https://github.com/owner/repo --fail-under 70   # exits 2 below 70
+```
+
+In GitHub Actions, audit the checkout itself (this also works for private repositories):
+
+```yaml
+- uses: actions/checkout@v4
+  with: {fetch-depth: 0}        # full history, for the git checks
+- uses: actions/setup-python@v5
+  with: {python-version: "3.12"}
+- run: pip install git+https://github.com/payallenka/repomind-ai
+- run: repomind audit . --local --fail-under 70
 ```
 
 ## Known gaps

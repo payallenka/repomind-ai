@@ -32,7 +32,7 @@ def make_ctx(tmp_path: Path, files: dict[str, str]) -> AuditContext:
 
 
 def test_rubric_weights_sum_to_100():
-    r = load_rubric(ROOT / "config" / "rubric.yaml")
+    r = load_rubric(ROOT / "repomind" / "rubric.yaml")
     assert sum(c.weight for c in r.categories) == 100
     assert len(r.categories) == 12
 
@@ -91,7 +91,7 @@ def test_critic_rejects_authorship_claims_and_merges_cross_agent(tmp_path):
 
 
 def test_scoring_redistributes_weight_and_penalises_only_model_findings():
-    rubric = load_rubric(ROOT / "config" / "rubric.yaml")
+    rubric = load_rubric(ROOT / "repomind" / "rubric.yaml")
     res = AgentResult(agent="code_quality", category="code_quality")
     res.assess("modularity", 80, "r")
     static = Finding(category="code_quality", parameter="modularity", title="t", severity=Severity.critical,
