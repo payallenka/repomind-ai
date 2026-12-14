@@ -197,3 +197,10 @@ def test_limits_hold_under_parallel_requests(tmp_path):
             return False
     with ThreadPoolExecutor(16) as pool:
         assert sum(pool.map(attempt, range(40))) == 3
+
+
+def test_browsers_revalidate_the_page_and_its_assets(client):
+    for path in ("/", "/static/styles.css", "/static/app.js"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+    assert client.get(path, headers={"If-None-Match": r.headers["etag"]}).status_code == 304

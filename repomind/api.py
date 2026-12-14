@@ -264,6 +264,16 @@ def get_audit(audit_id: str, user: User) -> dict:
     return audit
 
 
+@app.middleware("http")
+async def revalidate_assets(request: Request, call_next):
+    """Without this, browsers may pair a new page with an old cached stylesheet or script.
+    "no-cache" still allows caching, but the browser asks first and usually gets a 304."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
