@@ -6,7 +6,7 @@
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
 h1, h2, h3 { margin: 0 0 .5rem; font-weight: 600; }
 h1 { font-size: 1.5rem; } h2 { font-size: 1.15rem; } h3 { font-size: .95rem; }
 .muted { color: var(--muted); } .small { font-size: 12px; } .hidden { display: none !important; }
@@ -28,8 +28,41 @@ label input { margin-top: .25rem; }
 .session { display: flex; gap: .8rem; align-items: center; }
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem; }
-.auth { display: grid; place-items: center; min-height: calc(100vh - 60px); padding: 1rem; }
-.auth-card { width: min(440px, 100%); }
+
+/* sign-in */
+.auth { position: relative; isolation: isolate; overflow: hidden; flex: 1; display: grid; place-items: center; padding: 2.5rem 1.25rem; background: #16072f; }
+/* Each wave is two identical periods wide, so sliding it by half its width loops without a jump. */
+.waves { position: absolute; inset: 0; z-index: -1; }
+.waves svg { position: absolute; top: 0; left: 0; width: 200%; height: 100%; animation: drift 60s linear infinite; }
+.waves svg:nth-child(1) { fill: #260c52; animation-delay: -8s; }
+.waves svg:nth-child(2) { fill: #3c1180; animation-duration: 48s; animation-delay: -31s; animation-direction: reverse; }
+.waves svg:nth-child(3) { fill: #5a1bb3; animation-duration: 40s; animation-delay: -14s; }
+.waves svg:nth-child(4) { fill: #8230dd; animation-duration: 34s; animation-delay: -22s; animation-direction: reverse; }
+.waves svg:nth-child(5) { fill: #b05cf8; animation-duration: 28s; animation-delay: -5s; }
+@keyframes drift { to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .waves svg { animation-play-state: paused; } }
+.auth-card { width: min(430px, 100%); background: #0e0a17; border-radius: 16px; padding: 2rem; box-shadow: 0 24px 60px rgba(10, 2, 26, .55); }
+.auth-card h1 { margin-bottom: 1.2rem; }
+.auth-card .tabs { margin: 0 0 1.5rem; }
+.auth-card .tab { flex: 1; font-size: 15px; font-weight: 600; padding: .7rem .5rem; }
+.auth-card label { color: var(--text); font-size: 14px; font-weight: 500; margin-bottom: 1.1rem; }
+.auth-card input { font-size: 16px; padding: .75rem .85rem; margin-top: .4rem; background: #1a1427; border-color: #6f6685; }
+.auth-card input:hover { border-color: var(--muted); }
+.auth-card .hint { margin: -.7rem 0 1.1rem; color: var(--muted); font-size: 13px; }
+.auth-actions { display: flex; gap: .7rem; }
+.auth-actions button { flex: 1; padding: .8rem .5rem; font-size: 15px; font-weight: 600; }
+.auth-actions .primary { background: #9333ea; border-color: #9333ea; }
+.auth-actions .primary:hover { background: #7e22ce; border-color: #7e22ce; }
+
+.tabs { margin: 0 0 1.6rem; }
+.auth-card .tab { flex: 1; font-size: 15px; font-weight: 600; padding: .7rem .5rem; }
+.auth-card label { color: var(--text); font-size: 14px; font-weight: 500; margin-bottom: 1.1rem; }
+.auth-card input { font-size: 16px; padding: .75rem .85rem; margin-top: .4rem; border-color: #6b6f82; }
+.auth-card input:hover { border-color: var(--muted); }
+.auth-card .hint { margin: -.7rem 0 1.1rem; color: var(--muted); font-size: 13px; }
+.auth-card .primary { width: 100%; padding: .8rem; font-size: 15px; background: #9333ea; border-color: #9333ea; }
+.auth-card .primary:hover { background: #7e22ce; border-color: #7e22ce; }
+
 .tabs { display: flex; gap: .3rem; margin: 1rem 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: .5rem .8rem; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }

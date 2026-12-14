@@ -38,7 +38,8 @@ async function api(path, opts = {}) {
 let authMode = "login";
 document.querySelectorAll("[data-auth]").forEach((b) => b.addEventListener("click", () => {
   authMode = b.dataset.auth;
-  document.querySelectorAll("[data-auth]").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll("[data-auth]").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b); });
+  $("#auth-error").textContent = "";
   document.querySelectorAll(".register-only").forEach((el) => el.classList.toggle("hidden", authMode !== "register"));
   $("#auth-submit").textContent = authMode === "login" ? "Sign in" : "Create account";
   $("#auth-form [name=password]").autocomplete = authMode === "login" ? "current-password" : "new-password";

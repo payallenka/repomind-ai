@@ -18,19 +18,28 @@
 
   <!-- Authentication -->
   <main id="auth-view" class="auth hidden">
-    <section class="card auth-card">
-      <h1>Autonomous software engineering auditor</h1>
-      <p class="muted">Evidence-driven reviews of code quality, system design, security, AI engineering and production readiness.</p>
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-auth="login" role="tab">Sign in</button>
-        <button class="tab" data-auth="register" role="tab">Create account</button>
+    <div class="waves" aria-hidden="true">
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 170C240 75 480 75 720 170S1200 265 1440 170S1920 75 2160 170S2640 265 2880 170V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 310C240 200 480 200 720 310S1200 420 1440 310S1920 200 2160 310S2640 420 2880 310V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 450C240 360 480 360 720 450S1200 540 1440 450S1920 360 2160 450S2640 540 2880 450V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 590C240 490 480 490 720 590S1200 690 1440 590S1920 490 2160 590S2640 690 2880 590V900H0Z"/></svg>
+      <svg viewBox="0 0 2880 900" preserveAspectRatio="none"><path d="M0 730C240 660 480 660 720 730S1200 800 1440 730S1920 660 2160 730S2640 800 2880 730V900H0Z"/></svg>
+    </div>
+    <section class="auth-card">
+      <h1>Audit a GitHub repository</h1>
+      <div class="tabs" role="tablist" aria-label="Account">
+        <button class="tab active" data-auth="login" role="tab" aria-selected="true">Sign in</button>
+        <button class="tab" data-auth="register" role="tab" aria-selected="false">Create account</button>
       </div>
       <form id="auth-form" autocomplete="on">
         <label class="register-only hidden">Name <input name="name" autocomplete="name"></label>
         <label class="register-only hidden">Organisation <input name="organisation" autocomplete="organization"></label>
         <label>Email <input name="email" type="email" required autocomplete="email"></label>
-        <label>Password <input name="password" type="password" required minlength="10" autocomplete="current-password"></label>
-        <button type="submit" class="primary" id="auth-submit">Sign in</button>
+        <label>Password <input name="password" type="password" required minlength="10" autocomplete="current-password" aria-describedby="password-hint"></label>
+        <p id="password-hint" class="hint register-only hidden">At least 10 characters</p>
+        <div class="auth-actions">
+          <button type="submit" class="primary" id="auth-submit">Sign in</button>
+        </div>
         <p id="auth-error" class="error" role="alert"></p>
       </form>
     </section>
