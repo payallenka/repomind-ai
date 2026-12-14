@@ -3,6 +3,7 @@
 POST /api/v1/auth/register      create user + personal organisation
 POST /api/v1/auth/login         -> bearer token
 POST /api/v1/auth/logout
+GET  /api/v1/auth/guest          credentials of the shared guest account, or null
 GET  /api/v1/me                 user + organisations
 POST /api/v1/orgs               create organisation
 GET  /api/v1/orgs/{id}/members  list members
@@ -40,6 +41,10 @@ from .store import AuditLimits, LimitReached, OwnerProtected, Store
 log = logging.getLogger("repomind")
 STATIC = Path(__file__).parent / "static"
 
+# Public on purpose: the sign-in page shows them. example.com is reserved, so nobody owns the address.
+GUEST_EMAIL = "guest@example.com"
+GUEST_PASSWORD = "explore-repomind"
+
 store = Store(settings.db_path)
 executor = ThreadPoolExecutor(max_workers=settings.audit_workers, thread_name_prefix="audit")
 bearer = HTTPBearer(auto_error=False)
@@ -48,6 +53,10 @@ bearer = HTTPBearer(auto_error=False)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     store.fail_interrupted()
+    if settings.guest_enabled:
+        store.enable_guest(GUEST_EMAIL, GUEST_PASSWORD)
+    else:
+        store.disable_guest(GUEST_EMAIL)
     yield
     executor.shutdown(wait=False, cancel_futures=True)
 
@@ -124,6 +133,10 @@ def require_role(user: dict, org_id: str, roles: set[str]) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
 
 
+def is_guest(user: dict) -> bool:
+    return user["email"] == GUEST_EMAIL
+
+
 # ---- routes ----------------------------------------------------------------
 @app.get("/healthz")
 def healthz() -> dict:
@@ -141,6 +154,8 @@ def too_many(message: str, retry_after: int) -> HTTPException:
 
 @app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
 def register(body: RegisterIn, request: Request) -> dict:
+    if body.email.lower() == GUEST_EMAIL:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This address is reserved for the guest account")
     address = client_network(request, settings.proxy_hops)
     if address and signups.exceeded(address):
         raise too_many("Too many new accounts from this network; try again later", 3600)
@@ -170,7 +185,10 @@ def login(body: LoginIn, request: Request) -> dict:
         raise too_many("Too many failed sign-in attempts; try again later", LOGIN_WINDOW_S)
     uid = store.authenticate(body.email, body.password)
     if uid is None:
-        account_failures.record(account)
+        # The guest password is public, so there is nothing to guess. Counting failures would only
+        # let one visitor lock out the others when addresses are unknown.
+        if body.email.lower() != GUEST_EMAIL:
+            account_failures.record(account)
         if address:
             address_failures.record(address)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
@@ -183,13 +201,20 @@ def logout(_user: User, cred: Annotated[HTTPAuthorizationCredentials, Depends(be
     store.revoke_session(cred.credentials)
 
 
+@app.get("/api/v1/auth/guest")
+def guest_credentials() -> dict | None:
+    return {"email": GUEST_EMAIL, "password": GUEST_PASSWORD} if settings.guest_enabled else None
+
+
 @app.get("/api/v1/me")
 def me(user: User) -> dict:
-    return {**user, "llm_enabled": settings.llm_enabled, "sandbox_enabled": settings.sandbox_enabled}
+    return {**user, "guest": is_guest(user), "llm_enabled": settings.llm_enabled, "sandbox_enabled": settings.sandbox_enabled}
 
 
 @app.post("/api/v1/orgs", status_code=status.HTTP_201_CREATED)
 def create_org(body: OrgIn, user: User) -> dict:
+    if is_guest(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Create an account to add organisations")
     return store.create_org(user["id"], body.name)
 
 
@@ -202,6 +227,8 @@ def list_members(org_id: str, user: User) -> list[dict]:
 @app.post("/api/v1/orgs/{org_id}/members", status_code=status.HTTP_201_CREATED)
 def add_member(org_id: str, body: MemberIn, user: User) -> dict:
     require_role(user, org_id, {"owner", "admin"})
+    if body.email.lower() == GUEST_EMAIL:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The guest account cannot join organisations")
     try:
         found = store.add_member(org_id, body.email, body.role)
     except OwnerProtected as exc:
@@ -238,7 +265,8 @@ def start_audit(body: AuditIn, user: User, request: Request) -> dict:
     address = client_network(request, settings.proxy_hops)
     if address and address_audits.exceeded(address):
         raise too_many("Too many audits from this network in the last hour; try again later", 600)
-    limits = AuditLimits(per_user_hour=settings.audits_per_hour, active_per_user=settings.max_active_audits_per_user,
+    per_hour = settings.guest_audits_per_hour if is_guest(user) else settings.audits_per_hour
+    limits = AuditLimits(per_user_hour=per_hour, active_per_user=settings.max_active_audits_per_user,
                          active_total=settings.max_active_audits)
     try:
         audit_id = store.create_audit(org_id, user["id"], body.repo_url, limits)

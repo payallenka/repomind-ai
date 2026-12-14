@@ -8,6 +8,8 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       REPOMIND_AUDIT_WORKERS: ${REPOMIND_AUDIT_WORKERS:-2}
+      REPOMIND_GUEST: ${REPOMIND_GUEST:-1}
+      REPOMIND_GUEST_AUDITS_PER_HOUR: ${REPOMIND_GUEST_AUDITS_PER_HOUR:-5}
     volumes: ["repomind-data:/data"]
     restart: unless-stopped
     deploy:

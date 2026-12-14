@@ -179,8 +179,15 @@ every read is scoped to the caller's memberships.
 
 Settings are environment variables (see [.env.example](.env.example)): `REPOMIND_DATA_DIR`, `REPOMIND_RUBRIC`,
 `REPOMIND_LLM`, `REPOMIND_LLM_PROVIDER`, `REPOMIND_MODEL`, `REPOMIND_LLM_BASE_URL`, `REPOMIND_LLM_API_KEY`, `REPOMIND_EFFORT`, `REPOMIND_SANDBOX`, `REPOMIND_AUDIT_WORKERS`,
-`REPOMIND_AUDITS_PER_HOUR`, `REPOMIND_MAX_ACTIVE_AUDITS`, `REPOMIND_MAX_ACTIVE_AUDITS_PER_USER`, `REPOMIND_SIGNUPS_PER_HOUR`, `REPOMIND_PROXY_HOPS`, `REPOMIND_MAX_REPO_MB`, `REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`,
+`REPOMIND_AUDITS_PER_HOUR`, `REPOMIND_MAX_ACTIVE_AUDITS`, `REPOMIND_MAX_ACTIVE_AUDITS_PER_USER`, `REPOMIND_SIGNUPS_PER_HOUR`, `REPOMIND_PROXY_HOPS`, `REPOMIND_GUEST`, `REPOMIND_GUEST_AUDITS_PER_HOUR`, `REPOMIND_MAX_REPO_MB`, `REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`,
 `REPOMIND_ALLOW_LOCAL` (accept local paths; development only).
+
+### Guest access
+
+The sign-in page offers a shared guest account (`guest@example.com` / `explore-repomind`), so visitors can try RepoMind
+without registering. The password is public by design. Guests see each other's audits, cannot create or join
+organisations, and together may start `REPOMIND_GUEST_AUDITS_PER_HOUR` audits an hour (default 5). With `REPOMIND_LLM=1`
+those audits use your provider's quota. `REPOMIND_GUEST=0` turns the account off and signs out every guest.
 
 ### Behind a reverse proxy
 

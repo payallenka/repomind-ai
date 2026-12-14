@@ -106,3 +106,16 @@ def test_a_reply_that_arrives_after_sign_out_is_discarded(page):
     page.wait_for_timeout(2000)    # longer than the polling interval
     assert "clean_service" not in page.content()
     assert len(held) == 1, "polling must stop at sign-out"
+
+
+def test_guest_signs_in_with_one_click(page):
+    expect(page.locator("#guest-email")).to_have_text("guest@example.com")
+    page.get_by_role("button", name="Guest login").click()
+    expect(page.locator("#app-view")).to_be_visible()
+    expect(page.locator("#mode-note")).to_contain_text("other guests can see your audits")
+
+
+def test_guest_option_survives_an_expired_session(page):
+    page.evaluate("localStorage.setItem('rm_token', 'expired')")
+    page.reload()
+    expect(page.get_by_role("button", name="Guest login")).to_be_visible()

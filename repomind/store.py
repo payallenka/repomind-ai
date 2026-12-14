@@ -44,6 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_memberships_org ON memberships(org_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 """
 
+GUEST_ORG = "guest"
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
 
 
@@ -174,6 +175,26 @@ class Store:
             rows = c.execute("SELECT u.email, u.name, m.role FROM memberships m JOIN users u ON u.id = m.user_id "
                              "WHERE m.org_id = ? ORDER BY u.email", (org_id,)).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- shared guest account ------------------------------------------
+    def enable_guest(self, email: str, password: str) -> None:
+        """Create or reset the guest account. It is only a member of its organisation, so a
+        visitor holding the published password cannot invite anyone into it."""
+        now = time.time()
+        with self.conn() as c:
+            c.execute("INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, 'Guest', ?, ?) "
+                      "ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash",
+                      (uuid.uuid4().hex, email, hash_password(password), now))
+            c.execute("INSERT OR IGNORE INTO orgs (id, name, created_at) VALUES (?, 'Guest workspace', ?)", (GUEST_ORG, now))
+            c.execute("DELETE FROM memberships WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
+            c.execute("INSERT INTO memberships (user_id, org_id, role) SELECT id, ?, 'member' FROM users WHERE email = ?",
+                      (GUEST_ORG, email))
+
+    def disable_guest(self, email: str) -> None:
+        """Sign every guest out and make the published password useless. Their audits are kept."""
+        with self.conn() as c:
+            c.execute("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
+            c.execute("UPDATE users SET password_hash = '' WHERE email = ?", (email,))
 
     # ---- audits --------------------------------------------------------
     def create_audit(self, org_id: str, user_id: str, repo_url: str, limits: AuditLimits) -> str:

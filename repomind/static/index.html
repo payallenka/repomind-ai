@@ -39,9 +39,11 @@
         <p id="password-hint" class="hint register-only hidden">At least 10 characters</p>
         <div class="auth-actions">
           <button type="submit" class="primary" id="auth-submit">Sign in</button>
+          <button type="button" class="guest-only hidden" id="guest-signin" aria-describedby="guest-note">Guest login</button>
         </div>
         <p id="auth-error" class="error" role="alert"></p>
       </form>
+      <p id="guest-note" class="guest-only hidden">Guest login: <code id="guest-email"></code> / <code id="guest-password"></code><br>Shared account, so other guests can see your audits.</p>
     </section>
   </main>
 

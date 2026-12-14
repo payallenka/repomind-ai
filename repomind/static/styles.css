@@ -53,6 +53,10 @@ label input { margin-top: .25rem; }
 .auth-actions button { flex: 1; padding: .8rem .5rem; font-size: 15px; font-weight: 600; }
 .auth-actions .primary { background: #9333ea; border-color: #9333ea; }
 .auth-actions .primary:hover { background: #7e22ce; border-color: #7e22ce; }
+#guest-signin { background: transparent; border-color: #6f6685; }
+#guest-signin:hover { border-color: var(--text); }
+#guest-note { margin: .4rem 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+#guest-note code { color: var(--text); user-select: all; }
 
 .tabs { margin: 0 0 1.6rem; }
 .auth-card .tab { flex: 1; font-size: 15px; font-weight: 600; padding: .7rem .5rem; }

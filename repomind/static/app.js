@@ -45,6 +45,29 @@ document.querySelectorAll("[data-auth]").forEach((b) => b.addEventListener("clic
   $("#auth-form [name=password]").autocomplete = authMode === "login" ? "current-password" : "new-password";
 }));
 
+async function startSession(mode, body) {
+  const out = await api(`/api/v1/auth/${mode}`, { method: "POST", body: JSON.stringify(body) });
+  state.token = out.token;
+  localStorage.setItem("rm_token", out.token);
+  $("#auth-form").reset();
+  await boot();
+}
+
+async function offerGuest() {
+  // Not api(): that drops replies when the session changes, and an expired one is cleared while this is in flight.
+  const guest = await fetch("/api/v1/auth/guest").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!guest) return;
+  $("#guest-email").textContent = guest.email; $("#guest-password").textContent = guest.password;
+  document.querySelectorAll(".guest-only").forEach((el) => el.classList.remove("hidden"));
+  $("#guest-signin").addEventListener("click", async (e) => {
+    $("#auth-error").textContent = "";
+    e.target.disabled = true;
+    try { await startSession("login", guest); } catch (err) { $("#auth-error").textContent = err.message; }
+    e.target.disabled = false;
+  });
+}
+offerGuest();
+
 $("#auth-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -52,11 +75,7 @@ $("#auth-form").addEventListener("submit", async (e) => {
   try {
     const body = { email: f.get("email"), password: f.get("password") };
     if (authMode === "register") Object.assign(body, { name: f.get("name") || f.get("email").split("@")[0], organisation: f.get("organisation") || "Personal" });
-    const out = await api(`/api/v1/auth/${authMode}`, { method: "POST", body: JSON.stringify(body) });
-    state.token = out.token;
-    localStorage.setItem("rm_token", out.token);
-    e.target.reset();
-    await boot();
+    await startSession(authMode, body);
   } catch (err) { $("#auth-error").textContent = err.message; }
 });
 
@@ -278,7 +297,7 @@ async function boot() {
   $("#user-name").textContent = state.me.email;
   const orgSel = $("#org-select"); orgSel.replaceChildren();
   for (const o of state.me.orgs) orgSel.append(new Option(`${o.name} (${o.role})`, o.id));
-  $("#mode-note").textContent = `LLM review ${state.me.llm_enabled ? "on" : "off"} · sandboxed test execution ${state.me.sandbox_enabled ? "on" : "off"}`;
+  $("#mode-note").textContent = `LLM review ${state.me.llm_enabled ? "on" : "off"} · sandboxed test execution ${state.me.sandbox_enabled ? "on" : "off"}${state.me.guest ? " · other guests can see your audits" : ""}`;
   await loadAudits();
   if (state.audits[0]) select(state.audits[0].id);
 }
