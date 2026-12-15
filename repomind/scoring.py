@@ -71,11 +71,13 @@ def score(rubric: Rubric, traits: set[str], results: dict[str, AgentResult], fin
             overall += c["score"] * c["effective_weight"] / 100
     params_total = sum(len(c["parameters"]) for c in categories if c.get("parameters"))
     params_scored = sum(1 for c in categories for p in c.get("parameters", []) if p["score"] is not None)
+    parameter_coverage = params_scored / params_total if params_total else 0
     return {
         "overall": round(overall, 1) if scored else None,
         "grade": grade(overall) if scored else "N/A",
         "weight_covered": round(total_w, 1),
-        "parameter_coverage": round(params_scored / params_total, 2) if params_total else 0,
+        "parameter_coverage": round(parameter_coverage, 2),
+        "assessment_scope": "broad" if parameter_coverage >= 0.75 else "partial" if parameter_coverage >= 0.4 else "limited",
         "categories": categories,
     }
 
