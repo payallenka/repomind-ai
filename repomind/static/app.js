@@ -121,6 +121,9 @@ $("#audit-form").addEventListener("submit", async (e) => {
   $("#audit-error").textContent = ""; btn.disabled = true;
   try {
     const out = await api("/api/v1/audits", { method: "POST", body: JSON.stringify({ repo_url: $("#repo-url").value.trim(), org_id: $("#org-select").value }) });
+    // Serverless hosts stop work once a response is sent, so the audit runs inside a second request that stays
+    // open until it finishes. Progress is polled separately; the run's own reply is not needed.
+    if (out.run) api(out.run, { method: "POST" }).catch(() => loadAudits().catch(() => {}));
     $("#repo-url").value = "";
     await loadAudits();
     select(out.id);

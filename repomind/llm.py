@@ -147,18 +147,22 @@ QUOTA_SPENT = re.compile(r"per day|\b[TR]PD\b|insufficient_quota", re.I)
 class LLMClient:
     masker = Masker(())     # replaced per audit; every prompt passes through it
 
+    deadline: float | None = None       # set per audit under a time budget; no call starts after it
+
     def __init__(self, settings: Settings):
         self.settings = settings
         self.provider = settings.llm_provider
         self.preset = PROVIDERS[self.provider]
+        # Under a time budget (serverless hosts) a single call must not outlast it: fewer retries, shorter timeouts.
+        retries, timeout = (2, 60.0) if settings.time_budget_s else (6, 180.0)
         if self.provider == "anthropic":
             import anthropic
-            self.client = anthropic.Anthropic(api_key=settings.llm_api_key or None)
+            self.client = anthropic.Anthropic(api_key=settings.llm_api_key or None, max_retries=retries, timeout=timeout)
         else:
             if not settings.llm_api_key:
                 raise RuntimeError(f"LLM provider '{self.provider}' needs an API key: set {self.preset['key_env']} or REPOMIND_LLM_API_KEY")
             import openai
-            self.client = openai.OpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key, max_retries=6, timeout=180)
+            self.client = openai.OpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key, max_retries=retries, timeout=timeout)
         self.usage = {"provider": self.provider, "calls": 0, "input_tokens": 0, "output_tokens": 0,
                       "cache_read_input_tokens": 0, "seconds": 0.0, "refusals": 0, "json_mode_fallbacks": 0}
         self._lock = threading.Lock()
@@ -194,9 +198,14 @@ class LLMClient:
             self.usage["refusals"] += 1
         return RuntimeError("model declined the request")
 
+    def out_of_time(self) -> bool:
+        return self.deadline is not None and time.time() > self.deadline
+
     def _call(self, user: str, schema: dict[str, Any], max_tokens: int = 16000) -> dict[str, Any]:
         user = self.masker.mask(user)
         with self._slots:
+            if self.out_of_time():
+                raise TimeoutError("time budget reached; model review skipped")
             if self.provider == "anthropic":
                 return self._call_anthropic(user, schema, max_tokens)
             return self._call_openai(user, schema, max_tokens)

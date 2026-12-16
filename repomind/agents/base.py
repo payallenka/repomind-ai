@@ -285,7 +285,11 @@ class Agent:
     def run(self, ctx: AuditContext) -> AgentResult:
         res = AgentResult(agent=self.name, category=self.category)
         self.analyse(ctx, res)
-        if ctx.llm is not None and self.llm_focus:
+        out_of_time = getattr(ctx.llm, "out_of_time", None)       # clients without a time budget never run out
+        if ctx.llm is not None and self.llm_focus and out_of_time is not None and out_of_time():
+            res.llm_status = "skipped"
+            res.errors.append("LLM review skipped: the audit's time budget was nearly used up.")
+        elif ctx.llm is not None and self.llm_focus:
             try:
                 res.llm_status = "reviewed" if ctx.llm.review(self, ctx, res) else "skipped"
             except Exception as exc:  # LLM problems never fail the audit

@@ -49,14 +49,15 @@ STATIC = Path(__file__).parent / "static"
 GUEST_EMAIL = "guest@example.com"
 GUEST_PASSWORD = "explore-repomind"
 
-store = Store(settings.db_path)
+store = Store(settings.db_path, settings.database_url)
 executor = ThreadPoolExecutor(max_workers=settings.audit_workers, thread_name_prefix="audit")
 bearer = HTTPBearer(auto_error=False)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    store.fail_interrupted()
+    if not settings.inline_audits:      # a background worker died with the old process; inline runs belong to requests
+        store.fail_interrupted()
     if settings.guest_enabled:
         store.enable_guest(GUEST_EMAIL, GUEST_PASSWORD)
     else:
@@ -251,6 +252,7 @@ SEED_CASES = load_seed()
 
 
 def _execute(audit_id: str, source: str, org_id: str) -> None:
+    """Run one audit and store its report. Called by the worker pool, or inline by POST /audits/{id}/run."""
     def progress(stage: str, state: str, detail: str) -> None:
         store.append_progress(audit_id, {"t": time.time(), "stage": stage, "state": state, "detail": detail})
     try:
@@ -282,18 +284,43 @@ def start_audit(body: AuditIn, user: User, request: Request) -> dict:
         raise too_many(str(exc), exc.retry_after) from exc
     if address:
         address_audits.record(address)
+    if settings.inline_audits:
+        # The platform stops work once a response is sent, so the browser starts the run with a second request.
+        return {"id": audit_id, "status": "queued", "run": f"/api/v1/audits/{audit_id}/run"}
     executor.submit(_execute, audit_id, body.repo_url, org_id)
     return {"id": audit_id, "status": "queued"}
+
+
+@app.post("/api/v1/audits/{audit_id}/run")
+def run_audit_inline(audit_id: str, user: User) -> dict:
+    """Run a queued audit inside this request (inline mode). Progress is stored as it happens, so the
+    dashboard can poll GET /audits/{id} meanwhile. Only the first call for an audit runs it."""
+    if not settings.inline_audits:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audits run in the background on this server")
+    audit = store.get_audit(audit_id, [o["id"] for o in user["orgs"]])
+    if audit is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found")
+    if not store.claim_audit(audit_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This audit has already started")
+    _execute(audit_id, audit["repo_url"], audit["org_id"])
+    return {"id": audit_id, "status": store.get_audit(audit_id, [audit["org_id"]])["status"]}
+
+
+def _expire_cut_off_runs() -> None:
+    if settings.inline_audits and settings.time_budget_s:
+        store.fail_stale(settings.time_budget_s + 90)
 
 
 @app.get("/api/v1/audits")
 def list_audits(user: User, limit: Annotated[int, Query(ge=1, le=100)] = 25,
                 offset: Annotated[int, Query(ge=0)] = 0) -> list[dict]:
+    _expire_cut_off_runs()
     return store.list_audits([o["id"] for o in user["orgs"]], limit, offset)
 
 
 @app.get("/api/v1/audits/{audit_id}")
 def get_audit(audit_id: str, user: User) -> dict:
+    _expire_cut_off_runs()
     audit = store.get_audit(audit_id, [o["id"] for o in user["orgs"]])
     if audit is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found")

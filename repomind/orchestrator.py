@@ -89,6 +89,9 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
             llm = LLMClient(settings)
         except Exception as e:  # missing key or SDK: fall back to the deterministic audit, and say so
             llm_error = redact(str(e))
+    if llm is not None and settings.time_budget_s:
+        # Leave time after the last model call for verification, scoring, the report and saving it.
+        llm.deadline = started + settings.time_budget_s - 45
 
     def stage(name: str, detail: str = "") -> Callable[[], None]:
         t = time.time()

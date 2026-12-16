@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Vercel sets VERCEL=1 in its functions: only /tmp is writable, work stops when a response is sent, and a request
+# may run for at most 300 seconds on the free plan. The defaults below follow from that.
+ON_VERCEL = bool(os.environ.get("VERCEL"))
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -40,7 +43,11 @@ PROVIDERS: dict[str, dict] = {
 
 @dataclass
 class Settings:
-    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_DATA_DIR", ROOT / "data")))
+    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_DATA_DIR",
+                                                                       "/tmp/repomind" if ON_VERCEL else ROOT / "data")))
+    # Postgres instead of the SQLite file, for hosts without a persistent disk (Neon on Vercel sets DATABASE_URL).
+    database_url: str = field(default_factory=lambda: os.environ.get("REPOMIND_DATABASE_URL")
+                              or os.environ.get("DATABASE_URL", ""), repr=False)
     rubric_path: Path = field(default_factory=lambda: Path(os.environ.get("REPOMIND_RUBRIC", Path(__file__).with_name("rubric.yaml"))))
 
     # LLM layer. Off unless explicitly enabled, so audits are deterministic by default.
@@ -69,6 +76,11 @@ class Settings:
     allow_local_paths: bool = field(default_factory=lambda: _bool("REPOMIND_ALLOW_LOCAL", False))
 
     # Service.
+    # Inline audits run inside the request that starts them (POST /audits/{id}/run) instead of a background worker,
+    # for platforms that stop work once a response is sent. The time budget keeps them under the platform's limit:
+    # model reviews are skipped once it is nearly used up, and an audit still running past it is marked failed.
+    inline_audits: bool = field(default_factory=lambda: _bool("REPOMIND_INLINE_AUDITS", ON_VERCEL))
+    time_budget_s: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_TIME_BUDGET", "270" if ON_VERCEL else "0")))
     audit_workers: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_AUDIT_WORKERS", "2")))
     audits_per_hour: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_AUDITS_PER_HOUR", "20")))
     max_active_audits: int = field(default_factory=lambda: int(os.environ.get("REPOMIND_MAX_ACTIVE_AUDITS", "20")))
