@@ -214,3 +214,4 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 .filters input[type=search] { flex: 1 1 14rem; width: auto; }
 .plain { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; }
 .kcase > p, .kcase > div, .kcase > pre, .kcase > ul { margin-top: .5rem; }
+.kcase a { color: var(--accent); text-decoration: none; } .kcase a:hover { text-decoration: underline; }

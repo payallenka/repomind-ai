@@ -443,16 +443,19 @@ function renderKnowledge() {
 function kMemory(k, body) {
   const mine = k.memory.workspace, shared = k.memory.shared;
   const intro = el("div", null, "card");
-  intro.append(el("p", `${mine.length} verdict${mine.length === 1 ? "" : "s"} from your workspace and ${shared.length} shared cases. ` +
+  intro.append(el("p", `${mine.length} verdict${mine.length === 1 ? "" : "s"} from your workspace and ${shared.length} built-in cases. ` +
     "In every audit, a finding that repeats a past one on the same code takes its verdict; a similar finding is judged by the model " +
     "against up to four past verdicts on the same check. A match is never removed, only shown at info severity with the reason."));
+  intro.append(el("p", "Built-in cases ship with RepoMind: every finding it reported on seven public repositories was checked " +
+    "by hand against the code and labelled. Your workspace's cases are the findings you mark as Real issue or False alarm in " +
+    "an audit's Findings tab; they apply only to this workspace.", "muted small"));
   if (!k.memory.can_teach) intro.append(el("p", "Guests cannot add verdicts, because the guest workspace is shared.", "muted small"));
   const filters = el("div", null, "filters");
   const q = el("input"); q.type = "search"; q.placeholder = "Search title, reason, file or code"; q.setAttribute("aria-label", "Search memory");
   const verdict = el("select"); verdict.setAttribute("aria-label", "Verdict");
   for (const [v, t] of [["", "All verdicts"], ["false", "False alarms"], ["true", "Real issues"]]) verdict.append(new Option(t, v));
   const source = el("select"); source.setAttribute("aria-label", "Source");
-  for (const [v, t] of [["", "All cases"], ["workspace", "Your workspace"], ["shared", "Shared"]]) source.append(new Option(t, v));
+  for (const [v, t] of [["", "All cases"], ["workspace", "Your workspace"], ["shared", "Built in"]]) source.append(new Option(t, v));
   const count = el("span", "", "muted small");
   filters.append(q, verdict, source, count);
   intro.append(filters);
@@ -463,16 +466,20 @@ function kMemory(k, body) {
   const draw = () => {
     const term = q.value.trim().toLowerCase();
     const shown = all.filter((c) => (!verdict.value || c.verdict === verdict.value) && (!source.value || c.scope === source.value) &&
-      (!term || [c.title, c.reason, c.file, c.code, c.agent, c.parameter, c.repo].join(" ").toLowerCase().includes(term)));
+      (!term || [c.title, c.reason, c.file, c.code, c.agent, c.parameter, c.repo, c.repo_url].join(" ").toLowerCase().includes(term)));
     count.textContent = `${shown.length} of ${all.length}`;
     list.replaceChildren();
     for (const c of shown.slice(0, 200)) {
       const d = el("details", null, "kcase");
       const sum = el("summary");
       sum.append(el("span", c.verdict === "false" ? "False alarm" : "Real issue", `chip ${c.verdict === "false" ? "fa" : "real"}`),
-        el("b", c.title), el("span", `${c.agent} · ${c.parameter} · ${c.scope === "shared" ? "shared: " + c.repo : "your workspace"}`, "muted small"));
+        el("b", c.title), el("span", `${c.agent} · ${c.parameter} · ${c.scope === "shared" ? "built in" : "your workspace"} · ${repoName(c)}`, "muted small"));
       d.append(sum, el("p", c.reason));
-      if (c.file) d.append(el("div", c.file, "small"));
+      const where = el("div", null, "small");
+      where.append(linkOrText(repoName(c), c.repo_url));
+      if (c.file) where.append(" · ", linkOrText(c.file, c.repo_url && c.repo_url.replace("/tree/", "/blob/") + "/" + c.file));
+      if (c.repo_url && /\/tree\/[0-9a-f]{7,}/.test(c.repo_url)) where.append(el("span", ` · commit ${c.repo_url.split("/tree/")[1].slice(0, 7)}`, "muted"));
+      d.append(where);
       if (c.code) d.append(el("pre", c.code));
       if (c.scope === "workspace" && (c.mine || role === "owner" || role === "admin")) {
         const del = el("button", "Forget this verdict", "ghost"); del.type = "button";
@@ -488,10 +495,23 @@ function kMemory(k, body) {
       list.append(d);
     }
     if (shown.length > 200) list.append(el("p", `Showing 200 of ${shown.length}; search to narrow down.`, "muted small"));
-    if (!shown.length) list.append(el("p", "No cases match.", "muted"));
+    if (!shown.length) list.append(el("p", source.value === "workspace" && !mine.length
+      ? "Your workspace has no verdicts yet. Open an audit, go to Findings, and mark a finding as Real issue or False alarm with a reason; it will appear here and be used in this workspace's next audits."
+      : "No cases match.", "muted"));
   };
   for (const c of [q, verdict, source]) c.addEventListener("input", draw);
   draw();
+}
+
+function repoName(c) {
+  const m = (c.repo_url || "").match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+)/);
+  return m ? m[1] : c.repo;
+}
+
+function linkOrText(text, href) {
+  if (!href || !/^https?:\/\//.test(href)) return el("span", text);
+  const a = el("a", text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+  return a;
 }
 
 function kAgents(k, body) {
