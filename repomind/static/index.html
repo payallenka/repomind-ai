@@ -63,14 +63,24 @@
     </aside>
 
     <section id="main" class="content">
-      <div class="empty card">
-        <h2>Run your first audit</h2>
-        <p class="muted">Paste a public GitHub URL. The supervisor plans the audit, specialist agents review the repository in
-          parallel, the verification engine checks every cited line, and the critic challenges the findings before scoring.</p>
-        <ol class="pipeline-preview">
-          <li>Repository ingestion</li><li>Code intelligence</li><li>Knowledge indexing</li>
-          <li class="accent">Multi-agent orchestration</li><li class="warn">Evidence verification</li><li class="ok">Engineering intelligence report</li>
-        </ol>
+      <div class="welcome">
+        <h2>Audit a repository</h2>
+        <p class="muted">Paste the URL of a public GitHub repository on the left and choose <b>Run audit</b>. With AI review on,
+          an audit takes 2 to 7 minutes depending on the size of the repository.</p>
+        <h3>Or try one of these</h3>
+        <ul class="samples">
+          <li><button type="button" data-sample="https://github.com/pallets/itsdangerous"><b>pallets/itsdangerous</b><span>Small Python library · about 2 minutes</span></button></li>
+          <li><button type="button" data-sample="https://github.com/pallets/markupsafe"><b>pallets/markupsafe</b><span>Python library with a C extension · about 2 minutes</span></button></li>
+          <li><button type="button" data-sample="https://github.com/fastapi/full-stack-fastapi-template"><b>fastapi/full-stack-fastapi-template</b><span>API, database, frontend and Docker · about 5 minutes</span></button></li>
+        </ul>
+        <h3>What you get</h3>
+        <ul class="gets">
+          <li><b>A score for each area</b><span>Security, design, testing, AI engineering and eight more, weighted to fit the project.</span></li>
+          <li><b>Findings you can check</b><span>Each one names the file and line, with the code and a suggested fix.</span></li>
+          <li><b>An architecture diagram</b><span>Drawn from how the code's modules depend on each other.</span></li>
+        </ul>
+        <p class="muted small">Findings come from automated checks and an AI review. Check them before acting on them,
+          especially ones marked <i>potential</i>.</p>
       </div>
     </section>
   </main>

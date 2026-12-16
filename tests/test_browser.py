@@ -83,7 +83,7 @@ def test_nothing_of_one_user_is_left_for_the_next(page):
     assert page.evaluate("localStorage.length") == 0
 
     register(page, "second@example.com")
-    expect(page.get_by_role("heading", name="Run your first audit")).to_be_visible()
+    expect(page.get_by_role("heading", name="Audit a repository")).to_be_visible()
     expect(page.locator("#audit-list li")).to_have_count(0)
     expect(page.get_by_label("GitHub repository")).to_have_value("")
 
@@ -131,3 +131,18 @@ def test_homepage_leads_into_the_app(page, server):
     page.goto(server)
     expect(page.get_by_role("link", name="Open dashboard").first).to_be_visible()
     expect(page.get_by_role("link", name="Try it as a guest")).to_be_hidden()
+
+
+def test_a_sample_repository_starts_an_audit_and_shows_progress(page):
+    page.get_by_role("tab", name="Create account").click()
+    page.get_by_label("Email").fill("samples@example.com")
+    page.get_by_label("Password").fill(PASSWORD)
+    page.locator("#auth-submit").click()
+    page.route("**/api/v1/audits", lambda route: route.fulfill(status=202, json={"id": "x", "status": "queued"})
+               if route.request.method == "POST" else route.continue_())
+    page.route("**/api/v1/audits/x", lambda route: route.fulfill(json={
+        "id": "x", "repo_url": "https://github.com/pallets/itsdangerous", "status": "running", "created_at": 0,
+        "progress": [{"t": 0, "stage": "ingest", "state": "running", "detail": ""}, {"t": 3, "stage": "ingest", "state": "done", "detail": "itsdangerous @ abc"}]}))
+    page.get_by_role("button", name="pallets/itsdangerous").click()
+    expect(page.locator(".progress-meta")).to_contain_text("Step 2 of 11")
+    expect(page.locator(".timeline li.done")).to_have_count(1)

@@ -115,7 +115,9 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
         ctx = AuditContext(repo=repo, idx=idx, classification=cls, knowledge=kn, rubric=rubric, settings=settings, llm=llm)
         agents, skipped = plan(rubric, cls.traits)
         waves = _waves(agents)
-        # Warm shared analyses once, before agents read them concurrently.
+        # Warm shared analyses once, before agents read them concurrently. The secret scan reads the whole
+        # history and can take a while on large repositories, so say what is happening.
+        progress("plan", "running", "Scanning the code and its history for secrets")
         _ = ctx.parents, ctx.routes, ctx.llm_calls, ctx.llm_functions
         if llm is not None:
             llm.masker = ctx.masker

@@ -5,11 +5,19 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STAGES = [
-  ["ingest", "Repository ingestion"], ["index", "Code intelligence"], ["classify", "Classification"],
-  ["knowledge", "Knowledge indexing"], ["plan", "Supervisor plan"], ["agents", "Multi-agent review"],
-  ["verify", "Evidence verification"], ["critic", "Critic"], ["reproduce", "Reproduction"],
-  ["score", "Scoring"], ["report", "Report"],
+  ["ingest", "Repository ingestion", "Cloning the repository"],
+  ["index", "Code intelligence", "Parsing files and mapping how they import each other"],
+  ["classify", "Classification", "Working out what kind of project this is"],
+  ["knowledge", "Knowledge indexing", "Indexing the code so agents can look things up"],
+  ["plan", "Supervisor plan", "Choosing agents and scanning for secrets"],
+  ["agents", "Multi-agent review", "Specialist agents review the code, each with one AI pass"],
+  ["verify", "Evidence verification", "Checking that every cited file, line and quote exists"],
+  ["critic", "Critic", "Challenging serious findings and merging duplicates"],
+  ["reproduce", "Reproduction", "Running tests for suspected bugs, when the sandbox is on"],
+  ["score", "Scoring", "Turning measurements and findings into scores"],
+  ["report", "Report", "Writing the report"],
 ];
+const seconds = (s) => (s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s`);
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 const STATUSES = ["verified", "potential", "unverified", "refuted"];
 
@@ -95,6 +103,12 @@ function signOut() {
   $("#app-view").classList.add("hidden"); $("#session").classList.add("hidden"); $("#auth-view").classList.remove("hidden");
 }
 $("#logout").addEventListener("click", signOut);
+$("#main").addEventListener("click", (e) => {
+  const sample = e.target.closest("[data-sample]");
+  if (!sample) return;
+  $("#repo-url").value = sample.dataset.sample;
+  $("#audit-form").requestSubmit();
+});
 
 // ---------------------------------------------------------------- audits
 $("#audit-form").addEventListener("submit", async (e) => {
@@ -146,15 +160,42 @@ async function select(id) {
 }
 
 function renderProgress(audit) {
-  const last = {};
-  for (const ev of audit.progress) last[ev.stage] = ev;
-  const main = $("#main");
-  main.innerHTML = `<div class="card"><h2>${esc(audit.repo_url)}</h2>
-    <p class="muted">${audit.status === "failed" ? `<span class="error">${esc(audit.error)}</span>` : "Audit in progress…"}</p>
-    <div class="stages">${STAGES.map(([k, label]) => {
+  const started = {}, last = {};
+  for (const ev of audit.progress) { started[ev.stage] ??= ev.t; last[ev.stage] = ev; }
+  const failed = audit.status === "failed";
+  const done = STAGES.filter(([k]) => last[k]?.state === "done").length;
+  const current = STAGES.find(([k]) => last[k]?.state === "running")?.[0];
+  const t0 = audit.progress[0]?.t ?? audit.created_at;
+  const end = failed ? (audit.finished_at ?? audit.progress.at(-1)?.t ?? t0) : Date.now() / 1000;
+
+  // Agents report as they finish; the plan's detail lists all of them, in waves.
+  const planned = (last.plan?.state === "done" ? last.plan.detail : "").match(/[a-z_]+/g) || [];
+  const finished = Object.fromEntries(audit.progress.map((ev) => ev.detail.match(/^([a-z_]+) finished: (\d+) findings/)).filter(Boolean).map((m) => [m[1], m[2]]));
+  const agents = planned.length && last.agents ? `<ul class="agent-chips">${planned.map((n) =>
+    `<li class="${n in finished ? "done" : ""}">${esc(n.replace("_", " "))}${n in finished ? ` <span>${finished[n]}</span>` : ""}</li>`).join("")}</ul>` : "";
+
+  const status = failed ? "Failed" : audit.status === "queued" ? "Waiting for a free worker" : `Step ${Math.min(done + 1, STAGES.length)} of ${STAGES.length}`;
+  $("#main").innerHTML = `<div class="card progress-card">
+    <div class="progress-head">
+      <div><h2>${esc(audit.repo_url.replace("https://github.com/", ""))}</h2><p class="muted small">${esc(audit.repo_url)}</p></div>
+      <div class="progress-meta"><b class="${failed ? "error" : ""}">${status}</b><span class="muted small">${seconds(Math.max(0, end - t0))} elapsed</span></div>
+    </div>
+    <div class="progress-bar ${failed ? "failed" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${STAGES.length}" aria-valuenow="${done}"><i style="width:${(100 * done) / STAGES.length}%"></i></div>
+    ${failed ? `<p class="notice failed">${esc(audit.error)}</p>` : ""}
+    <ol class="timeline">${STAGES.map(([k, label, what]) => {
       const ev = last[k];
-      return `<div class="stage ${ev ? ev.state : ""} ${k === "agents" ? "accent" : ""}"><span class="dot"></span><b>${label}</b><span class="detail">${esc(ev?.detail || "")}</span></div>`;
-    }).join("")}</div></div>`;
+      const cls = !ev ? (failed ? "skipped" : "pending") : ev.state === "done" ? "done" : failed ? "failed" : "running";
+      const took = ev?.state === "done" ? seconds(ev.t - started[k]) : cls === "running" ? seconds(Date.now() / 1000 - started[k]) : "";
+      let detail = cls === "done" ? ev.detail : cls === "running" ? (ev.detail && k !== "ingest" ? ev.detail : what) : what;
+      if (k === "plan" && cls === "done" && planned.length) detail = `${planned.length} agents, in ${ev.detail.split("->").length} waves; secret scan done`;
+      if (k === "agents" && cls === "running" && planned.length) detail = `${Object.keys(finished).length} of ${planned.length} agents finished`;
+      return `<li class="${cls}" ${k === current ? 'aria-current="step"' : ""}>
+        <span class="mark" aria-hidden="true"></span>
+        <div class="step"><b>${label}</b><span class="detail">${esc(detail)}</span>${k === "agents" ? agents : ""}</div>
+        <span class="took">${took}</span></li>`;
+    }).join("")}</ol>
+    ${failed ? "" : `<p class="muted small">You can leave this page: the audit keeps running and appears under Audits when it is done.</p>`}
+  </div>`;
 }
 
 // ---------------------------------------------------------------- report
