@@ -146,3 +146,18 @@ def test_a_sample_repository_starts_an_audit_and_shows_progress(page):
     page.get_by_role("button", name="pallets/itsdangerous").click()
     expect(page.locator(".progress-meta")).to_contain_text("Step 2 of 11")
     expect(page.locator(".timeline li.done")).to_have_count(1)
+
+
+def test_marking_a_false_alarm_is_remembered(page):
+    register(page, "teacher@example.com")
+    flawed = str(Path(__file__).parent / "fixtures" / "flawed_genai_app")
+    page.locator("#repo-url").fill(flawed)
+    page.locator("#audit-form [type=submit]").click()
+    expect(page.locator(".report-head")).to_be_visible(timeout=120_000)
+    page.get_by_role("tab", name="Findings").click()
+    first = page.locator("details.finding:not(.refuted)").first
+    first.locator("summary").click()
+    first.get_by_role("button", name="False alarm").click()
+    first.locator("textarea").fill("intentional in this teaching fixture")
+    first.get_by_role("button", name="Save").click()
+    expect(first.locator(".verdict")).to_contain_text("You marked this as a false alarm")

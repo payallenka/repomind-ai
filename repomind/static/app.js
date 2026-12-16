@@ -208,6 +208,7 @@ function color(score) {
 }
 
 function renderReport(audit) {
+  state.current = audit;
   const r = audit.report;
   const s = r.scores;
   const main = $("#main");
@@ -251,7 +252,51 @@ function overview(r, el) {
       ${f.location ? `<div class="muted small"><code>${esc(f.location)}</code></div>` : ""}<div class="small">${esc(f.recommendation)}</div></li>`).join("") || "<li class='muted'>No actionable findings.</li>"}</ul></div>
     <div class="card"><h3>Strengths</h3><ul class="plain">${r.strengths.map((x) => `<li class="good"><b>${esc(x.parameter)}</b> <span class="muted small">${esc(x.category)} · ${x.score}</span><div class="small muted">${esc(x.rationale)}</div></li>`).join("") || "<li class='muted'>None above 85.</li>"}</ul></div>
   </div>
+  ${r.memory && r.memory.downgraded && r.memory.downgraded.length ? `<p class="notice" style="margin-top:1rem">${r.memory.downgraded.length} finding${r.memory.downgraded.length === 1 ? "" : "s"} matched past false alarms and ${r.memory.downgraded.length === 1 ? "is" : "are"} shown at info severity, with the reason, in Findings.</p>` : ""}
   <div class="card" style="margin-top:1rem"><h3>Limitations of this audit</h3><ul class="plain">${r.limitations.map((l) => `<li class="small">${esc(l)}</li>`).join("")}</ul></div>`;
+}
+
+// People's verdicts on findings: recalled by later audits in the same workspace (see repomind/memory.py).
+function verdictBox(x) {
+  const wrap = document.createElement("div");
+  wrap.className = "verdict";
+  const given = (state.current.verdicts || {})[x.id];
+  if (given) {
+    wrap.textContent = `You marked this as ${given.verdict === "true" ? "a real issue" : "a false alarm"}. Later audits in this workspace remember it.`;
+    wrap.classList.add("muted", "small");
+    return wrap;
+  }
+  if (state.me && state.me.guest) {
+    wrap.textContent = "Create a free account to mark findings as real or false alarms; RepoMind remembers them in later audits.";
+    wrap.classList.add("muted", "small");
+    return wrap;
+  }
+  const label = document.createElement("span"); label.className = "small muted"; label.textContent = "Is this right?";
+  const real = document.createElement("button"); real.type = "button"; real.className = "ghost"; real.textContent = "Real issue";
+  const fa = document.createElement("button"); fa.type = "button"; fa.className = "ghost"; fa.textContent = "False alarm";
+  const form = document.createElement("form"); form.className = "hidden verdict-form";
+  const reason = document.createElement("textarea"); reason.required = true; reason.minLength = 5; reason.maxLength = 500; reason.rows = 2;
+  const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save";
+  const err = document.createElement("span"); err.className = "error small";
+  form.append(reason, save, err);
+  let verdict = null;
+  const open = (v) => {
+    verdict = v; form.classList.remove("hidden");
+    reason.placeholder = v === "true" ? "Why it is a real problem (helps RepoMind keep similar findings)" : "Why it is not a problem, e.g. \"sample password in a test fixture\"";
+    reason.focus();
+  };
+  real.addEventListener("click", () => open("true"));
+  fa.addEventListener("click", () => open("false"));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); err.textContent = ""; save.disabled = true;
+    try {
+      const out = await api(`/api/v1/audits/${state.current.id}/findings/${x.id}/verdict`, { method: "POST", body: JSON.stringify({ verdict, reason: reason.value }) });
+      state.current.verdicts = { ...(state.current.verdicts || {}), [x.id]: { verdict: out.verdict, case_id: out.case_id } };
+      wrap.replaceWith(verdictBox(x));
+    } catch (ex) { err.textContent = ex.message; save.disabled = false; }
+  });
+  wrap.append(label, real, fa, form);
+  return wrap;
 }
 
 function findings(r, el) {
@@ -282,8 +327,14 @@ function findings(r, el) {
       add("div", `${ev.file}${ev.line_start ? `:${ev.line_start}${ev.line_end && ev.line_end !== ev.line_start ? "-" + ev.line_end : ""}` : ""}${ev.note ? " — " + ev.note : ""}`, "small");
       if (ev.snippet) add("pre", ev.snippet);
     }
+    if (x.memory) {
+      const m = add("div", "", "notice memory-note");
+      const b = document.createElement("b"); b.textContent = "Remembered: likely a false alarm. ";
+      m.append(b, `${x.memory.reason} Shown at info severity (was ${x.memory.original_severity}); it no longer affects the score.`);
+    }
     if (x.corroborated_by.length) add("div", "Corroborated by: " + x.corroborated_by.join("; "), "notes");
     if (x.critic_notes.length) add("div", "Verification and critic: " + x.critic_notes.join("; "), "notes");
+    if (x.status !== "refuted") body.append(verdictBox(x));
     box.append(node);
   }
 }

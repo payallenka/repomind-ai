@@ -195,3 +195,10 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
   .finding summary { grid-template-columns: auto auto 1fr; } .floc { display: none; }
   .report-head { grid-template-columns: 1fr; }
 }
+
+/* Verdicts on findings, remembered by later audits */
+.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+.verdict button.ghost { padding: .25rem .7rem; font-size: .85rem; }
+.verdict-form { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-start; }
+.verdict-form textarea { flex: 1 1 18rem; min-width: 0; font: inherit; padding: .4rem .5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.memory-note { margin: .6rem 0; }
