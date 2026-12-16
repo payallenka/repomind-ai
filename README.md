@@ -10,6 +10,25 @@ and prioritised fixes.
 Every finding carries its evidence (file, lines, exact source text) and a verification status. Nothing that fails
 verification can affect a score.
 
+[![Demo: a 2½-minute narrated walkthrough of RepoMind](docs/demo-poster.jpg)](docs/demo.mp4)
+
+**[▶ Watch the demo](docs/demo.mp4)** (2 min 40 s, with narration): the homepage, an audit report, a false alarm
+marked with its reason, and the Knowledge page.
+
+### What it does today
+
+- **12 specialist agents** review a repository in dependency order, using deterministic checks, tools (gitleaks,
+  Bandit, AST analysis) and an LLM review that must quote the code it cites.
+- **Evidence verification** refutes any citation whose file, lines or quoted code are not in the repository.
+- **Scores from a weighted rubric**, with areas that do not apply marked N/A instead of penalised.
+- **Memory of human verdicts.** Users mark findings as real issues or false alarms with a reason, and later audits
+  recall those verdicts. A matched finding is quietened with the reason, never deleted.
+- **A Knowledge page** that shows everything the reviewers work from: remembered cases, what each agent checks, the
+  rubric, and the exact instructions and safeguards the model receives.
+- **Measured on real code**: 7 public repositories with 156 hand-labelled findings, run as a regression test.
+- **Multi-tenant web app** with workspaces, roles, a guest demo account and live progress, packaged with Docker.
+  It is free to run on Groq's free tier.
+
 ## Pipeline
 
 ```mermaid
@@ -29,7 +48,7 @@ flowchart TD
     T["Tools: Bandit · gitleaks · AST checks<br/>optional LLM review per category (Groq / Claude / any OpenAI-compatible)"] -.-> AG
 
     W2 --> V["<b>7. Evidence verification</b><br/>cited file, lines and quoted code must exist<br/>made-up citations are refuted"]
-    V --> CR["<b>8. Critic</b><br/>merge duplicates, cross-agent corroboration<br/>policy rules, optional LLM challenge"]
+    V --> CR["<b>8. Critic + memory</b><br/>merge duplicates, cross-agent corroboration<br/>policy rules, LLM challenge<br/>recall past verdicts on similar findings"]
     CR --> R["<b>9. Reproduction (optional)</b><br/>generated test runs in a locked-down<br/>Docker sandbox to prove a bug"]
     R --> S["<b>10. Scoring</b><br/>parameter → category → weighted overall<br/>N/A weight redistributed"]
     S --> D["<b>11. Dashboard report</b><br/>scores, verified findings with code,<br/>architecture diagram, top fixes, limitations"]
@@ -45,6 +64,19 @@ flowchart TD
 Agents share one code index and publish facts to each other. For example, the architecture agent finds request
 handlers that run model calls inline, and the performance agent, which runs after it, checks whether those calls
 also block the event loop. Its finding records the architecture agent as corroboration.
+
+## Using it
+
+The web app is the main way to use RepoMind, and the one covered by browser tests:
+
+1. **Sign in.** Create an account, or use **Guest login** to explore without registering.
+2. **Paste a GitHub URL** and run the audit. Progress shows each stage as it runs.
+3. **Read the report.** It shows the overall and per-area scores, top fixes, findings with the cited code, an
+   architecture diagram, every scored parameter, and what each agent did.
+4. **Mark findings.** Under each finding, choose **Real issue** or **False alarm** and give a reason. Your
+   workspace's next audits remember it.
+5. **Open Knowledge** (top bar) to see the memory, agents, rubric and model instructions. Verdicts you gave can be
+   forgotten from there.
 
 ## Quick start
 
@@ -178,6 +210,9 @@ every read is scoped to the caller's memberships.
 | POST | `/api/v1/audits` | `{repo_url, org_id?}` → `202 {id}` (limited per user, per address and by queue size; `429` with `Retry-After`) |
 | GET | `/api/v1/audits` · `/api/v1/audits/{id}` | History; status, live progress events and the full report |
 | GET | `/api/v1/rubric` | The active rubric |
+| POST | `/api/v1/audits/{id}/findings/{finding_id}/verdict` | `{verdict: "true" \| "false", reason}`: remember a finding as a real issue or a false alarm (not for guests) |
+| GET | `/api/v1/memory` · DELETE `/api/v1/memory/{case_id}?org_id=` | The workspace's remembered verdicts; forget one (its author, or a workspace owner/admin) |
+| GET | `/api/v1/knowledge?org_id=` | What the reviewers work from: memory, agents, rubric, model and instructions |
 
 ## Configuration
 
@@ -275,6 +310,8 @@ deleted (`GET`/`DELETE /api/v1/memory`). Safety rules:
 - **Never deleted, only quietened.** A matched finding keeps its evidence and is shown at info severity
   (no score penalty), with the reason, the original severity and the cases it matched. A wrong memory makes a
   real issue quieter; it cannot hide it.
+- **Visible.** The Knowledge page lists every case with its verdict, reason, code, and a link to the repository at
+  the commit the verdict was given on.
 - **Scoped.** A workspace's verdicts apply only to its own audits. The guest workspace is shared, so guests
   cannot give verdicts. Shared cases ship in `repomind/memory_seed.json`: the 121 distinct labelled findings
   from the real-repository check, rebuilt with `scripts/build_memory_seed.py`.
@@ -295,6 +332,8 @@ Without the model, only exact repeats are matched (0 of 101 across repositories,
 
 ## Gating CI on a score
 
+The command line is covered by unit tests; the GitHub Actions recipe below has not been run in a real workflow yet.
+
 ```bash
 repomind audit https://github.com/owner/repo --fail-under 70   # exits 2 below 70
 ```
@@ -312,6 +351,10 @@ In GitHub Actions, audit the checkout itself (this also works for private reposi
 
 ## Known gaps
 
+- **Unseen code.** Zero false alarms holds on the seven labelled repositories, whose rules were fixed against them.
+  A new codebase can still produce false alarms; memory and the real-repository check are how they get caught and fixed.
+- **Flow analysis.** Agents check patterns and cited code. They do not yet trace request flows end to end (entry
+  point → call chain → data store), which would catch issues that span several files.
 - **Server-side request forgery.** URLs built from user input are not detected (the benchmark's one miss).
 
 - **Deep AST for non-Python code.** JS/TS are analysed with import-graph and pattern checks. Tree-sitter would give
