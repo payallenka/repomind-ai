@@ -106,6 +106,7 @@ function signOut() {
   $("#app-view").classList.add("hidden"); $("#session").classList.add("hidden"); $("#auth-view").classList.remove("hidden");
 }
 $("#logout").addEventListener("click", signOut);
+$("#knowledge-open").addEventListener("click", () => openKnowledge());
 $("#main").addEventListener("click", (e) => {
   const sample = e.target.closest("[data-sample]");
   if (!sample) return;
@@ -402,3 +403,146 @@ async function boot() {
   if (state.audits[0]) select(state.audits[0].id);
 }
 boot();
+
+
+// ---------------------------------------------------------------- knowledge: what the reviewers work from
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+
+async function openKnowledge(tab) {
+  state.selected = null; clearInterval(state.poll);
+  document.querySelectorAll("#audit-list button").forEach((b) => b.classList.remove("selected"));
+  state.ktab = tab || state.ktab || "memory";
+  const main = $("#main");
+  main.replaceChildren(el("p", "Loading…", "muted"));
+  try {
+    state.knowledge = await api(`/api/v1/knowledge?org_id=${encodeURIComponent($("#org-select").value)}`);
+  } catch (err) { main.replaceChildren(el("p", err.message, "error")); return; }
+  renderKnowledge();
+}
+
+function renderKnowledge() {
+  const k = state.knowledge, main = $("#main");
+  const head = el("section", null, "card");
+  head.append(el("h2", "Knowledge"), el("p",
+    "Everything RepoMind's reviewers work from: what it remembers from people's verdicts, what each agent checks, how scores are " +
+    "weighted, and the exact instructions the model receives.", "muted"));
+  const tabs = el("div", null, "tabs");
+  tabs.setAttribute("role", "tablist");
+  const names = { memory: "Memory", agents: "Agents", rubric: "Rubric", model: "Model and rules" };
+  for (const [key, label] of Object.entries(names)) {
+    const b = el("button", label, `tab ${state.ktab === key ? "active" : ""}`);
+    b.type = "button"; b.setAttribute("role", "tab");
+    b.addEventListener("click", () => { state.ktab = key; renderKnowledge(); });
+    tabs.append(b);
+  }
+  const body = el("section");
+  main.replaceChildren(head, tabs, body);
+  ({ memory: kMemory, agents: kAgents, rubric: kRubric, model: kModel })[state.ktab](k, body);
+}
+
+function kMemory(k, body) {
+  const mine = k.memory.workspace, shared = k.memory.shared;
+  const intro = el("div", null, "card");
+  intro.append(el("p", `${mine.length} verdict${mine.length === 1 ? "" : "s"} from your workspace and ${shared.length} shared cases. ` +
+    "In every audit, a finding that repeats a past one on the same code takes its verdict; a similar finding is judged by the model " +
+    "against up to four past verdicts on the same check. A match is never removed, only shown at info severity with the reason."));
+  if (!k.memory.can_teach) intro.append(el("p", "Guests cannot add verdicts, because the guest workspace is shared.", "muted small"));
+  const filters = el("div", null, "filters");
+  const q = el("input"); q.type = "search"; q.placeholder = "Search title, reason, file or code"; q.setAttribute("aria-label", "Search memory");
+  const verdict = el("select"); verdict.setAttribute("aria-label", "Verdict");
+  for (const [v, t] of [["", "All verdicts"], ["false", "False alarms"], ["true", "Real issues"]]) verdict.append(new Option(t, v));
+  const source = el("select"); source.setAttribute("aria-label", "Source");
+  for (const [v, t] of [["", "All cases"], ["workspace", "Your workspace"], ["shared", "Shared"]]) source.append(new Option(t, v));
+  const count = el("span", "", "muted small");
+  filters.append(q, verdict, source, count);
+  intro.append(filters);
+  const list = el("div", null, "kcases");
+  body.append(intro, list);
+  const all = [...mine.map((c) => ({ ...c, scope: "workspace" })), ...shared.map((c) => ({ ...c, scope: "shared" }))];
+  const role = (state.me.orgs.find((o) => o.id === $("#org-select").value) || {}).role;
+  const draw = () => {
+    const term = q.value.trim().toLowerCase();
+    const shown = all.filter((c) => (!verdict.value || c.verdict === verdict.value) && (!source.value || c.scope === source.value) &&
+      (!term || [c.title, c.reason, c.file, c.code, c.agent, c.parameter, c.repo].join(" ").toLowerCase().includes(term)));
+    count.textContent = `${shown.length} of ${all.length}`;
+    list.replaceChildren();
+    for (const c of shown.slice(0, 200)) {
+      const d = el("details", null, "kcase");
+      const sum = el("summary");
+      sum.append(el("span", c.verdict === "false" ? "False alarm" : "Real issue", `chip ${c.verdict === "false" ? "fa" : "real"}`),
+        el("b", c.title), el("span", `${c.agent} · ${c.parameter} · ${c.scope === "shared" ? "shared: " + c.repo : "your workspace"}`, "muted small"));
+      d.append(sum, el("p", c.reason));
+      if (c.file) d.append(el("div", c.file, "small"));
+      if (c.code) d.append(el("pre", c.code));
+      if (c.scope === "workspace" && (c.mine || role === "owner" || role === "admin")) {
+        const del = el("button", "Forget this verdict", "ghost"); del.type = "button";
+        del.addEventListener("click", async () => {
+          del.disabled = true;
+          try {
+            await api(`/api/v1/memory/${c.id}?org_id=${encodeURIComponent($("#org-select").value)}`, { method: "DELETE" });
+            openKnowledge("memory");
+          } catch (err) { del.disabled = false; del.after(el("span", err.message, "error small")); }
+        });
+        d.append(del);
+      }
+      list.append(d);
+    }
+    if (shown.length > 200) list.append(el("p", `Showing 200 of ${shown.length}; search to narrow down.`, "muted small"));
+    if (!shown.length) list.append(el("p", "No cases match.", "muted"));
+  };
+  for (const c of [q, verdict, source]) c.addEventListener("input", draw);
+  draw();
+}
+
+function kAgents(k, body) {
+  const grid = el("div", null, "kgrid");
+  for (const a of k.agents) {
+    const card = el("div", null, "card");
+    card.append(el("h3", a.name.replace(/_/g, " ")), el("div", `Category: ${a.category}`, "muted small"), el("p", a.about));
+    if (a.ai_focus) {
+      const p = el("p", null, "small"); p.append(el("b", "AI review: "), a.ai_focus); card.append(p);
+      if (a.ai_scores.length) card.append(el("div", `The model scores: ${a.ai_scores.join(", ")}`, "muted small"));
+    } else card.append(el("p", "Rules only: no AI review.", "muted small"));
+    if (a.depends_on.length) card.append(el("div", `Runs after: ${a.depends_on.join(", ")}`, "muted small"));
+    grid.append(card);
+  }
+  body.append(grid);
+}
+
+function kRubric(k, body) {
+  const wrap = el("div", null, "card");
+  wrap.append(el("p", "Weights add up to 100. A category that does not apply to a repository is marked N/A and its weight is shared " +
+    "among the others.", "muted small"));
+  for (const c of k.rubric.categories) {
+    const d = el("details", null, "kcase");
+    const sum = el("summary");
+    sum.append(el("b", c.name), el("span", `${c.weight}%`, "chip"),
+      el("span", c.applies_when && c.applies_when.length ? `only for: ${c.applies_when.join(", ")}` : "always applies", "muted small"));
+    d.append(sum);
+    const ul = el("ul", null, "plain");
+    for (const p of c.parameters) {
+      const li = el("li", null, "small");
+      li.append(el("b", p.name), ` · ${p.method}`);
+      if (p.applies_when && p.applies_when.length) li.append(el("span", ` (only for: ${p.applies_when.join(", ")})`, "muted"));
+      ul.append(li);
+    }
+    d.append(ul);
+    wrap.append(d);
+  }
+  body.append(wrap);
+}
+
+function kModel(k, body) {
+  const m = el("div", null, "card");
+  m.append(el("h3", "Model"), el("p", k.model.enabled ? `AI review is on: ${k.model.model} via ${k.model.provider}.` :
+    "AI review is off on this server: only the rule-based checks and exact-repeat memory run."));
+  const s = el("div", null, "card");
+  s.append(el("h3", "Safeguards"));
+  const ul = el("ul", null, "plain");
+  for (const g of k.safeguards) ul.append(el("li", g, "small"));
+  s.append(ul);
+  const i = el("div", null, "card");
+  i.append(el("h3", "Instructions the model receives"),
+    el("p", "Sent with every review, before the code excerpts and the agent's focus.", "muted small"), el("pre", k.instructions));
+  body.append(m, s, i);
+}

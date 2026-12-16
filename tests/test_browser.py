@@ -161,3 +161,15 @@ def test_marking_a_false_alarm_is_remembered(page):
     first.locator("textarea").fill("intentional in this teaching fixture")
     first.get_by_role("button", name="Save").click()
     expect(first.locator(".verdict")).to_contain_text("You marked this as a false alarm")
+
+
+def test_the_knowledge_page_lists_memory_agents_and_instructions(page):
+    register(page, "curious@example.com")
+    page.get_by_role("button", name="Knowledge").click()
+    expect(page.locator(".kcase").first).to_be_visible()
+    page.get_by_role("combobox", name="Verdict").select_option("false")
+    expect(page.locator(".kcase .chip.real")).to_have_count(0)
+    page.get_by_role("tab", name="Agents").click()
+    expect(page.locator(".kgrid .card")).to_have_count(12)
+    page.get_by_role("tab", name="Model and rules").click()
+    expect(page.locator("#main pre")).not_to_be_empty()

@@ -202,3 +202,15 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 .verdict-form { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-start; }
 .verdict-form textarea { flex: 1 1 18rem; min-width: 0; font: inherit; padding: .4rem .5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
 .memory-note { margin: .6rem 0; }
+
+/* Knowledge page */
+.kcases { display: grid; gap: .5rem; margin-top: 1rem; }
+.kcase { border: 1px solid var(--line); border-radius: 8px; padding: .55rem .8rem; background: var(--panel); }
+.kcase summary { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; cursor: pointer; }
+.kcase pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+.chip.fa { border-color: var(--warn); color: var(--warn); }
+.chip.real { border-color: var(--good, #3fb950); color: var(--good, #3fb950); }
+.kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.filters input[type=search] { flex: 1 1 14rem; width: auto; }
+.plain { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; }
+.kcase > p, .kcase > div, .kcase > pre, .kcase > ul { margin-top: .5rem; }
