@@ -14,7 +14,8 @@ AUTH_DEPS = {"python-jose", "pyjwt", "jwt", "authlib", "passlib", "fastapi-users
              "bcrypt", "argon2-cffi", "itsdangerous", "oauthlib", "fastapi-security", "firebase-admin", "supabase", "clerk"}
 AUTH_MARKER = re.compile(r"(Depends\(\s*(get_current|current_user|auth|verify|require)|Security\(|login_required|"
                          r"permission_classes|IsAuthenticated|jwt_required|authenticate|requireAuth|passport\.authenticate|"
-                         r"verify_token|get_current_user|current_user|HTTPBearer|OAuth2PasswordBearer|api_key)", re.I)
+                         r"verify_token|get_current_user|current_user|HTTPBearer|OAuth2PasswordBearer|api_key|"
+                         r"\b(auth|isAuthenticated|ensureAuth\w*|verifyJWT|verifyToken|requireUser|protect)\s*\()", re.I)
 BLOCKING = re.compile(r"^(time\.sleep|requests\.(get|post|put|patch|delete|request|head)|urllib\.request\.urlopen|"
                       r"subprocess\.(run|call|check_output|check_call)|open|psycopg2\.connect|sqlite3\.connect|"
                       r"httpx\.(get|post|put|delete|request)|socket\.\w+)$")
@@ -54,8 +55,11 @@ class BackendAgent(Agent):
         auth_libs = sorted(deps & AUTH_DEPS)
         auth_code = idx.text_search(AUTH_MARKER, include_configs=False, limit=200)
         protected = [r for r in routes if AUTH_MARKER.search(r.params_src) or _router_protected(ctx, r)]
+        dev_only = _dev_only_modules(ctx)
         mutating_open = [r for r in routes if r.method.split(",")[0] in MUTATING and r not in protected
-                         and not re.search(r"(login|signup|register|token|auth|webhook|health|callback|password|reset|verify)", r.path + r.handler, re.I)]
+                         and r.file.rsplit("/", 1)[-1].rsplit(".", 1)[0] not in dev_only
+                         and not re.search(r"(login|logout|signup|register|token|refresh|auth|webhook|health|callback|password|reset|verify)",
+                                           r.path + r.handler, re.I)]
         if routes:
             cover = len(protected) / len(routes)
             base = 35 + (25 if auth_libs or auth_code else 0) + 40 * cover
@@ -175,6 +179,19 @@ class BackendAgent(Agent):
         res.assess("logging", (40 + (35 if log_cfg else 0) + (20 if std_logging else 0) - min(25, len(prod_prints) // 4)),
                    f"Structured logging: {', '.join(sorted(log_cfg)) or 'none'}; stdlib logging {'used' if std_logging else 'unused'}; "
                    f"{len(prod_prints)} print/console.log calls in application code.")
+
+
+def _dev_only_modules(ctx: AuditContext) -> set[str]:
+    """Router modules that are only mounted in development or local mode, e.g.
+    `if settings.ENVIRONMENT == "local": api_router.include_router(private.router)`."""
+    out: set[str] = set()
+    for tree in ctx.idx.py_ast.values():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.If) and re.search(r"(?i)(env|debug|local|develop|dev\b|testing)", ast.unparse(node.test)):
+                for c in ast.walk(ast.Module(body=node.body, type_ignores=[])):
+                    if isinstance(c, ast.Call) and call_name(c).endswith(("include_router", "register_blueprint")) and c.args:
+                        out.add(ast.unparse(c.args[0]).split(".")[0])
+    return out
 
 
 def _router_protected(ctx: AuditContext, r) -> bool:

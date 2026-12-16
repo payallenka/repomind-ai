@@ -36,14 +36,22 @@ class DatabaseAgent(Agent):
             res.assess("integrity", 40, "No declared constraints.")
 
         mig = [p for p in list(idx.files) + list(idx.configs) if re.search(r"(alembic|migrations?/|prisma/migrations|flyway|liquibase|knexfile|db/migrate)", p)]
+        deps = ctx.repo.all_dependencies
+        document_db = deps & {"mongoose", "mongodb", "pymongo", "motor", "mongoengine", "beanie", "odmantic"}
+        relational = deps & {"sqlalchemy", "sqlmodel", "django", "prisma", "@prisma/client", "sequelize", "typeorm", "pg", "mysql2",
+                             "knex", "drizzle-orm", "psycopg2", "psycopg2-binary", "psycopg", "asyncpg", "peewee", "tortoise-orm"}
         create_all = idx.text_search(r"create_all\(|sync\(\s*\{\s*(force|alter)|synchronize:\s*true", include_configs=False, limit=3)
-        res.assess("migrations", 92 if mig else (40 if create_all else 30),
-                   f"{len(mig)} migration files." if mig else ("Schema created with create_all/sync at runtime." if create_all else "No migrations."))
-        if not mig:
-            res.find("migrations", "No schema migrations", Severity.medium,
-                     "Schema changes are not versioned; deploying a model change to an existing database is manual and risky.",
-                     "Adopt a migration tool (Alembic, Prisma Migrate, Flyway) and commit every schema change as a migration.",
-                     [ctx.ev(f, ln) for f, ln, _ in create_all[:1]], kind=Kind.absence, confidence=0.8)
+        if document_db and not relational and not sql_files and not mig:
+            res.assess("migrations", None, f"Document database ({', '.join(sorted(document_db))}): the schema lives in the "
+                       "application models, so versioned migrations are optional.")
+        else:
+            res.assess("migrations", 92 if mig else (40 if create_all else 30),
+                       f"{len(mig)} migration files." if mig else ("Schema created with create_all/sync at runtime." if create_all else "No migrations."))
+            if not mig:
+                res.find("migrations", "No schema migrations", Severity.medium,
+                         "Schema changes are not versioned; deploying a model change to an existing database is manual and risky.",
+                         "Adopt a migration tool (Alembic, Prisma Migrate, Flyway) and commit every schema change as a migration.",
+                         [ctx.ev(f, ln) for f, ln, _ in create_all[:1]], kind=Kind.absence, confidence=0.8)
 
         indexes = len(idx.text_search(r"index\s*=\s*True|CREATE (UNIQUE )?INDEX|Index\(|@@index|@index|\.index\(|db_index\s*=\s*True|indexes\s*=", limit=200))
         filtered = set(m.group(1) for _, _, line in idx.text_search(r"filter_by\((\w+)\s*=|\.filter\(\w+\.(\w+)\s*==|WHERE\s+(\w+)\s*=", include_configs=False, limit=200)

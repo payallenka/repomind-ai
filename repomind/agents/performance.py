@@ -20,6 +20,8 @@ from .base import Agent, AuditContext, call_name
 QUERY_CALL = re.compile(r"(\.(query|execute|fetch|fetchrow|fetchall|find|find_one|findOne|findMany|findUnique|get_object|"
                         r"filter|filter_by|aggregate|scalar|scalars|select)$|objects\.(get|filter|all))")
 UNBOUNDED = re.compile(r"(\.all\(\)$|\.fetchall\(\)$|\.read\(\)$|\.readlines\(\)$|\.to_list\(None\)|\.find\(\{?\}?\)$)")
+# A query built with a limit, or a paginated one, is bounded even when it ends in .all().
+PAGINATED = re.compile(r"\.limit\(|\.paginate\(|\bLIMIT\s+(\d|\?|%s|:)|\.slice\(")
 
 
 class PerformanceAgent(Agent):
@@ -73,7 +75,8 @@ class PerformanceAgent(Agent):
                             and ctx.in_loop(path, node) is not None:
                         n1.append((path, node.lineno, nm))
                     if UNBOUNDED.search(nm + "()" if not nm.endswith(")") else nm) and not re.search(r"(file|f|fh|fp|resp|response|stdin|sys)\.read", nm):
-                        if ctx.enclosing_function(path, node) and re.search(r"\.(all|fetchall)$", nm):
+                        fn = ctx.enclosing_function(path, node)
+                        if fn and re.search(r"\.(all|fetchall)$", nm) and not PAGINATED.search(ast.unparse(fn)):
                             unbounded.append((path, node.lineno, nm))
         for sf in idx.source_files():
             if sf.lang in {"javascript", "typescript"}:

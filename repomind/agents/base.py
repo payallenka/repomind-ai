@@ -240,8 +240,9 @@ def _find_routes(idx: CodeIndex) -> list[Route]:
     return routes
 
 
-CI_PATH = re.compile(r"(\.github/workflows/|\.gitlab-ci|\.circleci/|azure-pipelines|Jenkinsfile|bitbucket-pipelines)")
-TEST_CMD = re.compile(r"pytest|python -m unittest|npm (run )?test|yarn test|pnpm (run )?test|go test|mvn (-\S+ )*test|gradle\w* test|"
+CI_PATH = re.compile(r"(\.github/workflows/|\.gitlab-ci|\.circleci/|azure-pipelines|Jenkinsfile|bitbucket-pipelines|"
+                     r"(^|/)\.travis\.ya?ml$|(^|/)\.drone\.ya?ml$|(^|/)appveyor\.ya?ml$|\.buildkite/|\.woodpecker)")
+TEST_CMD = re.compile(r"pytest|python -m unittest|npm (run )?test|yarn test|pnpm (run )?test|(go|\$\(GO\)) test|mvn (-\S+ )*test|gradle\w* test|"
                       r"\btox\b|\bnox\b|vitest|jest|playwright test|coverage run|cargo test|bun test|rspec|phpunit")
 
 

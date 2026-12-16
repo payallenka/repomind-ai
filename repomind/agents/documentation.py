@@ -30,9 +30,17 @@ class DocumentationAgent(Agent):
     def analyse(self, ctx: AuditContext, res: AgentResult) -> None:
         readme = ctx.repo.readme
         idx = ctx.idx
-        headings = [h.lower() for h in re.findall(r"^#{1,4}\s+(.+)$", readme, re.M)] + \
-                   [h.lower() for h in re.findall(r"^(.+)\n[=-]{3,}\s*$", readme, re.M)]
+        prose = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1", "", readme)       # a `# comment` in a code block is not a heading
+        headings = [h.lower() for h in re.findall(r"^#{1,4}\s+(.+)$", prose, re.M)] + \
+                   [h.lower() for h in re.findall(r"^<h[1-4][^>]*>\s*([^<]+)", prose, re.M | re.I)] + \
+                   [h.lower() for h in re.findall(r"^(.+)\n[=-]{3,}\s*$", prose, re.M)]
         present = {k for k, rx in SECTIONS.items() if any(re.search(rx, h) for h in headings)}
+        # A section can be there without its usual heading: an install command, or a worked example.
+        if re.search(r"(pip|uv|poetry|pipx) (install|add)|npm (i|install)\b|yarn add|pnpm add|go (get|install)|cargo (add|install)|"
+                     r"brew install|docker (run|compose up)|helm install|git clone", readme, re.I):
+            present.add("installation")
+        if re.search(r"```", readme) and present & {"installation", "overview"} or re.search(r"quick ?start|getting started", " ".join(headings)):
+            present.add("usage")
         words = len(readme.split())
         res.facts["readme_sections"] = sorted(present)
         if not readme:
@@ -42,7 +50,9 @@ class DocumentationAgent(Agent):
         else:
             res.assess("readme", min(100, 20 + 7 * len(present) + min(25, words / 60)),
                        f"README ({ctx.repo.readme_path}) has {words} words and covers: {', '.join(sorted(present)) or 'no recognisable sections'}.")
-            missing = [s for s in ("installation", "usage", "configuration") if s not in present]
+            configurable = idx.has(r"os\.environ|os\.getenv|process\.env|BaseSettings|os\.Getenv|viper\.|dotenv", include_configs=False)
+            needed = ("installation", "usage") + (("configuration",) if configurable and "library" not in ctx.traits else ())
+            missing = [s for s in needed if s not in present]
             if missing:
                 res.find("readme", "README is missing " + ", ".join(missing), Severity.low,
                          "Key onboarding sections are missing or not headed clearly.", "Add headed sections for " + ", ".join(missing) + ".",
