@@ -17,12 +17,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__, critic, sandbox, scoring, verification
+from . import memory as case_memory
 from .agents import ALL_AGENTS, Agent, AuditContext
 from .classifier import PRIMARY_LABELS, classify
 from .config import Settings
 from .ingestion import clone
 from .intelligence import build_index
 from .knowledge import KnowledgeIndex
+from .memory import CaseMemory, load_seed
 from .models import SEVERITY_ORDER, AgentResult, Status
 from .redact import redact
 from .rubric import Rubric, load_rubric
@@ -71,7 +73,10 @@ def _run_agent(agent: Agent, ctx: AuditContext) -> AgentResult:
     return res
 
 
-def run_audit(source: str, settings: Settings, progress: ProgressFn | None = None, workdir: Path | None = None) -> dict[str, Any]:
+def run_audit(source: str, settings: Settings, progress: ProgressFn | None = None, workdir: Path | None = None,
+              memory: CaseMemory | None = None, memory_exclude_repo: str | None = None) -> dict[str, Any]:
+    """Audit a repository. `memory` holds past verdicts (default: the shared seed cases);
+    `memory_exclude_repo` leaves one repository's cases out, for honest evaluation."""
     progress = progress or (lambda *_: None)
     timings: dict[str, float] = {}
     started = time.time()
@@ -145,7 +150,13 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
 
         done = stage("critic")
         findings, critic_log = critic.critique(findings, ctx)
-        done(f"{len(findings)} findings after consolidation")
+        memory = memory if memory is not None else CaseMemory(load_seed())
+
+        def read_code(file: str, line: int, context: int) -> str:
+            return ctx.masker.mask(idx.snippet(file, line, context))
+        recall = case_memory.apply(findings, memory, read_code, llm, repo.name, exclude_repo=memory_exclude_repo)
+        critic_log += recall["errors"]
+        done(f"{len(findings)} findings after consolidation; {len(recall['downgraded'])} matched past false alarms")
 
         done = stage("reproduce")
         repro_log = verification.reproduce(findings, ctx)
@@ -158,6 +169,7 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
         done = stage("report")
         report = _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, ctx, settings,
                          critic_log, repro_log, timings, started, llm, llm_error)
+        report["memory"] = {k: v for k, v in recall.items() if k != "errors"} | {"ai": llm is not None}
         done()
         return ctx.masker.mask_tree(report)
     finally:

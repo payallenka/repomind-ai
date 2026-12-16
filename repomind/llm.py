@@ -345,6 +345,45 @@ Return at most 8 findings, most important first. An empty list is a valid answer
         return {v["id"]: (v["verdict"], str(v.get("reason") or "")) for v in data.get("verdicts") or []
                 if isinstance(v, dict) and v.get("id") in ids and v.get("verdict") in {"upheld", "weakened", "rejected"}}
 
+    # ---- memory: judge a finding against similar past verdicts ----------------
+    def judge_with_precedent(self, items: list[tuple[Finding, str, list[tuple[Any, float]]]]) -> dict[str, dict[str, Any]]:
+        """For each (finding, its code, [(past case, similarity)]) decide whether a past false-alarm
+        verdict applies. Returns {finding id: {verdict, case_ids, quote, reason}}."""
+        blocks = []
+        for f, code, cases in items:
+            past = "\n".join(
+                f"<case id=\"{c.id}\" verdict=\"{'false alarm' if c.verdict == 'false' else 'real issue'}\" similarity=\"{sim}\">\n"
+                f"Finding: {c.title} ({c.file})\nReason given: {c.reason}\n<repository>\n{c.code[:600]}\n</repository>\n</case>"
+                for c, sim in cases)
+            blocks.append(f"<finding id=\"{f.id}\">\nTitle: {f.title}\nSeverity: {f.severity.value}\nClaim: {f.description}\n"
+                          f"Cited: {f.evidence[0].file}:{f.evidence[0].line_start}\n<repository>\n{code}\n</repository>\n"
+                          f"Similar past cases, judged by people:\n{past}\n</finding>")
+        schema = {"type": "object", "properties": {"judgements": {"type": "array", "items": {
+            "type": "object", "properties": {
+                "id": {"type": "string"},
+                "verdict": {"type": "string", "enum": ["false_alarm", "real", "unsure"]},
+                "case_ids": {"type": "array", "items": {"type": "string"}},
+                "quote": {"type": "string"},
+                "reason": {"type": "string"}},
+            "required": ["id", "verdict", "case_ids", "quote", "reason"], "additionalProperties": False}}},
+            "required": ["judgements"], "additionalProperties": False}
+        user = ("People reviewed earlier findings and recorded whether each was a real issue or a false alarm, with a reason. "
+                "For each new finding below, decide whether the reason behind a past FALSE ALARM applies to it as well.\n"
+                "- 'false_alarm' only when the new code has the same property that made the past case a false alarm "
+                "(for example: a sample value in a test fixture, a name rather than a secret, a safe API). List the past "
+                "case ids you relied on, and in `quote` copy the exact line(s) of the NEW code that show that property.\n"
+                "- 'real' when the new finding is like the past REAL issues, or the false-alarm reason does not hold here.\n"
+                "- 'unsure' otherwise. Being wrong in the false_alarm direction hides a real problem, so when in doubt, "
+                "answer 'unsure'.\n\n" + "\n\n".join(blocks))
+        data = self._call(user, schema, max_tokens=8000)
+        ids = {f.id for f, _, _ in items}
+        out: dict[str, dict[str, Any]] = {}
+        for j in data.get("judgements") or []:
+            if isinstance(j, dict) and j.get("id") in ids and j.get("verdict") in {"false_alarm", "real", "unsure"}:
+                out[j["id"]] = {"verdict": j["verdict"], "case_ids": [str(c) for c in j.get("case_ids") or [] if isinstance(c, str)],
+                                "quote": str(j.get("quote") or ""), "reason": str(j.get("reason") or "")[:300]}
+        return out
+
     # ---- reproduction test for a suspected bug -----------------------------
     def reproduction_test(self, f: Finding, ctx: "AuditContext") -> str | None:
         ev = f.evidence[0]

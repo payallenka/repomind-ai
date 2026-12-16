@@ -69,6 +69,7 @@ class Finding(BaseModel):
     confidence: float = 0.7
     corroborated_by: list[str] = Field(default_factory=list)
     critic_notes: list[str] = Field(default_factory=list)
+    memory: dict[str, Any] | None = None   # set when past verdicts changed this finding (see memory.py)
 
     def ensure_id(self) -> "Finding":
         if not self.id:

@@ -9,6 +9,7 @@ import sys
 import time
 
 from .config import PROVIDERS, Settings
+from .memory import CaseMemory
 from .orchestrator import run_audit
 
 
@@ -24,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--sandbox", action="store_true", help="execute tests in an isolated Docker container")
     a.add_argument("--fail-under", type=float, metavar="SCORE", help="exit with status 2 if the overall score is below SCORE (for CI)")
     a.add_argument("--out", help="write the full JSON report here")
+    a.add_argument("--no-memory", action="store_true", help="do not recall past verdicts on findings")
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
@@ -48,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         if status == "done" or stage == "agents":
             print(f"[{time.time() - t0:6.1f}s] {stage:<10} {detail}", file=sys.stderr)
 
-    report = run_audit(args.source, settings, progress)
+    report = run_audit(args.source, settings, progress, memory=CaseMemory([]) if args.no_memory else None)
     if args.out:
         with open(args.out, "w") as fh:
             json.dump(report, fh, indent=2)
@@ -60,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {c['name']:<34} {val}   weight {c['weight']:>4}% -> {c['effective_weight']:>5}%")
     st = report["finding_stats"]
     print(f"\nFindings: {st['total']}  status {st['by_status']}  severity {st['by_severity']}")
+    mem = report.get("memory") or {}
+    if mem.get("downgraded"):
+        print(f"Memory: {len(mem['downgraded'])} findings matched past false alarms and are shown at info severity")
     for fx in report["top_fixes"][:8]:
         print(f"  - [{fx['severity']}/{fx['status']}] {fx['title']}  {fx['location'] or ''}")
     if args.fail_under is not None and sc["overall"] is None:
