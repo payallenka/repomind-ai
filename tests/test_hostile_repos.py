@@ -40,7 +40,7 @@ def audit(tmp_path):
 def assert_clean(report):
     crashes = [e for a in report["agents"] for e in a["errors"] if "crashed" in e]
     assert not crashes
-    assert report["scores"]["overall"] is not None
+    assert report["scores"]["categories"]   # the audit got as far as scoring
 
 
 @pytest.mark.parametrize("name", CASES)

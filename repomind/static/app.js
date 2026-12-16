@@ -170,7 +170,7 @@ function renderReport(audit) {
   const commit = r.repository.commit ? r.repository.commit.slice(0, 8) : "working tree";
   main.innerHTML = `
     <section class="card report-head">
-      <div class="ring" style="--v:${s.overall ?? 0};--ring-color:${color(s.overall)}"><div><div><div class="num">${s.overall ?? "–"}</div><div class="grade">Grade ${esc(s.grade)}</div><div class="muted small">${s.score_status === "unscorable" ? "No source code to assess" : `${esc(s.assessment_scope || "partial")} coverage`}</div></div></div></div>
+      <div class="ring" style="--v:${s.overall ?? 0};--ring-color:${color(s.overall)}"><div><div><div class="num">${s.overall ?? "–"}</div><div class="grade">Grade ${esc(s.grade)}</div><div class="muted small">${s.overall == null ? "Not scored" : `${esc(s.assessment_scope)} coverage`}</div></div></div></div>
       <div>
         <h2>${esc(r.repository.name)} <span class="muted small">@ ${esc(commit)}</span></h2>
         <div class="muted small">${esc(r.repository.url)}</div>
@@ -185,7 +185,8 @@ function renderReport(audit) {
         </div>
       </div>
     </section>
-    <section class="card"><h3>Category scores</h3><p class="muted small">Weights of categories that do not apply are redistributed; the second number is the effective weight.</p>
+    <section class="card"><h3>Category scores</h3>${s.score_reason ? `<p class="notice">${esc(s.score_reason)} The findings below still apply.</p>` : ""}
+      <p class="muted small">Weights of categories that do not apply are redistributed; the second number is the effective weight.</p>
       <div class="cats">${s.categories.map((c) => `
         <div class="cat ${c.score == null ? "na" : ""}" title="${esc(c.reason || "")}">
           <span>${esc(c.name)}${c.parameters?.length ? `<small class="muted small">${Math.round((c.coverage ?? 0) * 100)}% assessed</small>` : ""}</span><div class="bar"><i style="width:${c.score ?? 0}%;background:${color(c.score)}"></i></div>

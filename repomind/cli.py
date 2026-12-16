@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         with open(args.out, "w") as fh:
             json.dump(report, fh, indent=2)
     sc = report["scores"]
-    print(f"\n{report['repository']['name']}: {sc['overall']} / 100  (grade {sc['grade']})  -  {report['classification']['label']}")
+    result = f"{sc['overall']} / 100  (grade {sc['grade']})" if sc["overall"] is not None else f"not scored: {sc['score_reason']}"
+    print(f"\n{report['repository']['name']}: {result}  -  {report['classification']['label']}")
     for c in sc["categories"]:
         val = f"{c['score']:5.1f}" if c["score"] is not None else "  N/A"
         print(f"  {c['name']:<34} {val}   weight {c['weight']:>4}% -> {c['effective_weight']:>5}%")
@@ -61,7 +62,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nFindings: {st['total']}  status {st['by_status']}  severity {st['by_severity']}")
     for fx in report["top_fixes"][:8]:
         print(f"  - [{fx['severity']}/{fx['status']}] {fx['title']}  {fx['location'] or ''}")
-    if args.fail_under is not None and (sc["overall"] or 0) < args.fail_under:
+    if args.fail_under is not None and sc["overall"] is None:
+        print(f"\nFAILED: the repository could not be scored, so it cannot meet the required {args.fail_under:g}", file=sys.stderr)
+        return 2
+    if args.fail_under is not None and sc["overall"] < args.fail_under:
         print(f"\nFAILED: overall score {sc['overall']} is below the required {args.fail_under:g}", file=sys.stderr)
         return 2
     return 0

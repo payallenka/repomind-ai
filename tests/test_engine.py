@@ -13,7 +13,7 @@ from repomind.intelligence import _find_cycles, build_index, cyclomatic_complexi
 from repomind.knowledge import KnowledgeIndex
 from repomind.models import AgentResult, Evidence, Finding, Severity, Status
 from repomind.rubric import Rubric, load_rubric
-from repomind.scoring import score
+from repomind.scoring import MIN_SCORED_LOC, score, strengths
 from repomind.verification import verify
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +98,7 @@ def test_scoring_redistributes_weight_and_penalises_only_model_findings():
                      description="d", status=Status.verified).ensure_id()
     llm = Finding(category="code_quality", parameter="modularity", title="u", severity=Severity.medium, description="d",
                   source="llm", status=Status.potential, confidence=1.0).ensure_id()
-    out = score(rubric, set(), {"code_quality": res}, [static, llm])
+    out = score(rubric, set(), {"code_quality": res}, [static, llm], source_loc=500)
     cq = next(c for c in out["categories"] if c["key"] == "code_quality")
     assert cq["score"] == 80 - 8 * 0.5          # static finding already counted in the base score
     assert cq["effective_weight"] == 100.0      # the only scored category takes all the weight
@@ -133,3 +133,18 @@ def test_agent_loop_finding_needs_agent_code(tmp_path):
 def test_unseeded_split(tmp_path, args, flagged):
     titles = genai_findings(tmp_path, {"t.py": f"from sklearn.model_selection import train_test_split\n\na = train_test_split({args})\n"})
     assert ("Train/test split is not seeded" in titles) is flagged
+
+
+@pytest.mark.parametrize("loc,status", [(0, "no_source"), (MIN_SCORED_LOC - 1, "too_small"), (MIN_SCORED_LOC, "scored")])
+def test_too_little_code_gets_no_score_at_all(loc, status):
+    res = AgentResult(agent="security", category="security")
+    res.assess("secrets", 95, "0 secrets found")       # absence of problems, which a few lines cannot show
+    out = score(load_rubric(ROOT / "repomind" / "rubric.yaml"), set(), {"security": res}, [], source_loc=loc)
+    sec = next(c for c in out["categories"] if c["key"] == "security")
+    assert out["score_status"] == status
+    if status == "scored":
+        assert out["overall"] == sec["score"] == 95 and out["score_reason"] is None
+    else:
+        assert out["overall"] is None and out["grade"] == "N/A" and sec["score"] is None
+        assert out["score_reason"] and sec["reason"].startswith("Not scored")
+        assert strengths(out) == []

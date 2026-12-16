@@ -117,7 +117,9 @@ and can be edited freely. It is validated on load.
 - **Not assessable ≠ zero.** A parameter that cannot be measured is excluded and reported as such. Coverage is shown
   per category and overall.
 - **Assessment scope.** Overall parameter coverage is labelled broad (75% or more), partial (40–74%), or limited
-  (below 40%). Repositories with no first-party source files receive no overall grade.
+  (below 40%).
+- **Too little code is not scored.** Most checks score the absence of problems, which a few lines cannot show.
+  Below 50 lines of first-party, non-test code the report has findings but no scores, and `--fail-under` fails.
 - **Applicability.** The classifier tags the repository (`web_backend`, `genai`, `rag`, `multi_agent`, `core_ml`,
   `database`, `library`, `containerized`, …). Categories and parameters that don't apply are N/A, and their weight is
   redistributed proportionally. A library is not marked down for lacking rate limiting.

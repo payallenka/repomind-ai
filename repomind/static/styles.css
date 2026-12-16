@@ -118,6 +118,7 @@ label input { margin-top: .25rem; }
 .cat .score { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .cat .w { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cat.na { opacity: .55; }
+.notice { border-left: 3px solid var(--warn); background: var(--warn-bg); padding: .5rem .8rem; border-radius: 0 6px 6px 0; }
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem; }

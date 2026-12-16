@@ -8,6 +8,9 @@
 * Parameters that could not be assessed are excluded (not counted as zero);
   categories that do not apply, or have no assessed parameter, are N/A and their
   weight is redistributed proportionally. Coverage is reported alongside.
+* Most checks score the absence of problems, and finding no problems in a handful
+  of lines proves nothing. Below MIN_SCORED_LOC lines of first-party code nothing
+  is scored, so a hello-world cannot look well engineered; findings still apply.
 """
 
 from __future__ import annotations
@@ -20,13 +23,15 @@ from .rubric import Rubric
 PENALTY = {Severity.critical: 30, Severity.high: 18, Severity.medium: 8, Severity.low: 3, Severity.info: 0}
 STATUS_WEIGHT = {Status.verified: 1.0, Status.potential: 0.5, Status.unverified: 0.25, Status.refuted: 0.0}
 MAX_PENALTY = 45
+MIN_SCORED_LOC = 50   # first-party, non-test lines of code
 
 
 def grade(score: float) -> str:
     return "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 55 else "D" if score >= 40 else "F"
 
 
-def score(rubric: Rubric, traits: set[str], results: dict[str, AgentResult], findings: list[Finding]) -> dict[str, Any]:
+def score(rubric: Rubric, traits: set[str], results: dict[str, AgentResult], findings: list[Finding],
+          source_loc: int) -> dict[str, Any]:
     by_cat = {r.category: r for r in results.values()}
     llm_pen: dict[tuple[str, str], float] = {}
     for f in findings:
@@ -62,6 +67,16 @@ def score(rubric: Rubric, traits: set[str], results: dict[str, AgentResult], fin
         entry["findings"] = sum(1 for f in findings if f.category == cat.key and f.status != Status.refuted)
         categories.append(entry)
 
+    if source_loc < MIN_SCORED_LOC:
+        status = "no_source" if source_loc == 0 else "too_small"
+        reason = ("No first-party source code was found." if status == "no_source" else
+                  f"Only {source_loc} line{'s' * (source_loc != 1)} of first-party code; at least {MIN_SCORED_LOC} are needed for a meaningful score.")
+        for c in categories:
+            if c["score"] is not None:
+                c.update(applicable=False, score=None, reason="Not scored: " + reason)
+    else:
+        status, reason = "scored", None
+
     scored = [c for c in categories if c["score"] is not None]
     total_w = sum(c["weight"] for c in scored)
     overall = 0.0
@@ -78,6 +93,8 @@ def score(rubric: Rubric, traits: set[str], results: dict[str, AgentResult], fin
         "weight_covered": round(total_w, 1),
         "parameter_coverage": round(parameter_coverage, 2),
         "assessment_scope": "broad" if parameter_coverage >= 0.75 else "partial" if parameter_coverage >= 0.4 else "limited",
+        "score_status": status,
+        "score_reason": reason,
         "categories": categories,
     }
 
@@ -96,6 +113,8 @@ def top_fixes(findings: list[Finding], rubric: Rubric, limit: int = 10) -> list[
 def strengths(scores: dict[str, Any], limit: int = 8) -> list[dict[str, Any]]:
     out = []
     for c in scores["categories"]:
+        if c["score"] is None:
+            continue
         for p in c.get("parameters", []):
             if p["score"] is not None and p["score"] >= 85:
                 out.append({"category": c["name"], "parameter": p["name"], "score": p["score"], "rationale": p["rationale"], "w": c["weight"]})

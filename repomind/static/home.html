@@ -149,6 +149,7 @@ docker compose up --build</code></pre>
       <h2>Good to know</h2>
       <dl class="notes-list">
         <dt>Treat the score as a guide</dt><dd>It points you to areas worth reading. It is still being calibrated, so don't use it to rank people or projects.</dd>
+        <dt>Very small repositories are not scored</dt><dd>Below 50 lines of code, finding no problems proves little, so you get the findings without a score.</dd>
         <dt>Check “potential” findings yourself</dt><dd>“Verified” means a tool or a check confirmed the evidence. “Potential” means the code exists but the problem is a judgement.</dd>
         <dt>Python gets the deepest review</dt><dd>JavaScript and TypeScript get lighter, pattern-based checks.</dd>
         <dt>AI review sends code to a provider</dt><dd>When it is on, excerpts go to the configured AI provider. Secrets that RepoMind recognises are masked first.</dd>

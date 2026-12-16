@@ -150,12 +150,7 @@ def run_audit(source: str, settings: Settings, progress: ProgressFn | None = Non
         done("; ".join(repro_log)[:200])
 
         done = stage("score")
-        scores = scoring.score(rubric, cls.traits, results, findings)
-        if not idx.source_files():
-            scores["overall"] = None
-            scores["grade"] = "N/A"
-            scores["score_status"] = "unscorable"
-            scores["score_reason"] = "No first-party source files were found."
+        scores = scoring.score(rubric, cls.traits, results, findings, sum(f.loc for f in idx.source_files()))
         done(f"overall {scores['overall']} ({scores['grade']})")
 
         done = stage("report")
@@ -178,8 +173,8 @@ def _report(repo, idx, cls, agents, skipped, results, findings, scores, rubric, 
         "Commit history is never used to infer whether code was written by a person or by AI.",
         "Novelty cannot be proven from a repository; README claims are recorded as unverified.",
     ]
-    if scores.get("score_status") == "unscorable":
-        limitations.append(scores["score_reason"] + " No overall score was assigned.")
+    if scores["score_reason"]:
+        limitations.append(scores["score_reason"] + " No scores were assigned; the findings still apply.")
     if llm_error:
         limitations.append(f"LLM layer could not start ({llm_error}); the audit ran on static analysis only.")
     elif llm is None:
