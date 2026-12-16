@@ -9,6 +9,10 @@ verdicts people give on findings are remembered in later audits.
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![Docker](https://img.shields.io/badge/runs%20in-Docker-2496ed)
 ![LLM: Groq free tier](https://img.shields.io/badge/LLM-Groq%20free%20tier-f55036)
+![Deployed on Vercel](https://img.shields.io/badge/deployed%20on-Vercel%20%2B%20Neon-000000)
+
+**Live:** [repomind-ai-kappa.vercel.app](https://repomind-ai-kappa.vercel.app). Choose **Guest login** to try it
+without an account.
 
 https://github.com/user-attachments/assets/87ad7761-db37-4ac1-b049-3aa2bf2e8434
 
@@ -29,7 +33,7 @@ Knowledge page. If the player does not load, [download the video](docs/demo.mp4)
 - **Transparent.** A Knowledge page shows the remembered cases, what each agent checks, the scoring rubric, and the
   exact instructions and safeguards the model works under.
 - **A product, not a script.** Multi-tenant web app with workspaces, roles, a guest demo account, live progress and
-  rate limits. Packaged with Docker, covered by 200 tests including browser tests, and free to run.
+  rate limits. Runs in Docker or deployed free on Vercel with Postgres, covered by 221 tests including browser tests.
 
 ## Architecture
 
@@ -145,7 +149,8 @@ analysis, and the report says why.
 | N/A instead of zero | A library is not marked down for lacking rate limiting. The weights of areas that do not apply are shared among the rest. |
 | Secrets masked before anything leaves | Credentials found in a repository are reported by location. Their values are masked in reports and in prompts. |
 | Provider-neutral LLM client, Groq by default | Free to run. Any OpenAI-compatible endpoint, Ollama or Anthropic can be swapped in with one setting. |
-| SQLite and an in-process worker pool | One container, no extra services, and enough for a single node. Scaling out would need Postgres and a shared queue (see [Known gaps](#known-gaps)). |
+| SQLite locally, Postgres when deployed | One container and no extra services for local use. With a database URL, the same store runs on Postgres, which is what the serverless deployment uses. |
+| Background workers on a server, in-request runs on serverless | A container runs audits in a worker pool. Serverless platforms freeze work once a response is sent, so there the browser starts the audit with a second request that runs it within the platform's time limit. |
 
 ## Evaluation
 
@@ -261,6 +266,36 @@ repomind audit https://github.com/owner/repo     # command line; --out report.js
 
 Install [gitleaks](https://github.com/gitleaks/gitleaks) for full-history secret scanning. Without it, RepoMind falls
 back to its own secret patterns. Bandit is installed as a Python dependency.
+
+<details>
+<summary><b>Deploying to Vercel (free)</b></summary>
+
+The live instance runs on Vercel's free Hobby plan with a free Neon Postgres database. Every push to `main`
+deploys automatically.
+
+```mermaid
+flowchart LR
+    push["git push main"] --> vercel["Vercel build<br/>(pyproject.toml)"]
+    vercel --> fn["Python function<br/>index.py → FastAPI"]
+    fn --> neon[("Neon Postgres<br/>DATABASE_URL")]
+    fn --> gh["GitHub archive<br/>(codeload)"]
+    fn --> groq["Groq<br/>gpt-oss-120b"]
+```
+
+1. Import the repository in Vercel. FastAPI is detected from `index.py`, and `vercel.json` allows 300 s per request.
+2. Under **Storage**, add a Neon database and connect it to the project. This sets `DATABASE_URL`.
+3. Set `REPOMIND_LLM=1`, `GROQ_API_KEY`, `REPOMIND_PROXY_HOPS=1` and, optionally, `REPOMIND_GUEST=1`.
+
+What changes on a serverless host (detected from Vercel's `VERCEL` variable):
+
+- **Audits run inside a request.** `POST /audits` returns a `run` link, and the dashboard calls it. The audit has a
+  270 s budget (`REPOMIND_TIME_BUDGET`). The model review stops 45 s before the end, so the report is always
+  saved. Runs the platform cut off are marked failed.
+- **No git binary.** The repository is fetched as a GitHub archive of the default branch's latest commit, with the
+  same size limit and safe extraction. Without history, git practices are scored N/A.
+- **No Docker,** so sandboxed execution is off.
+
+</details>
 
 <details>
 <summary><b>Enabling the LLM layer and choosing a provider</b></summary>
@@ -390,7 +425,8 @@ Settings are environment variables (see [.env.example](.env.example)): `REPOMIND
 `REPOMIND_EFFORT`, `REPOMIND_SANDBOX`, `REPOMIND_AUDIT_WORKERS`, `REPOMIND_AUDITS_PER_HOUR`,
 `REPOMIND_MAX_ACTIVE_AUDITS`, `REPOMIND_MAX_ACTIVE_AUDITS_PER_USER`, `REPOMIND_SIGNUPS_PER_HOUR`,
 `REPOMIND_PROXY_HOPS`, `REPOMIND_GUEST`, `REPOMIND_GUEST_AUDITS_PER_HOUR`, `REPOMIND_MAX_REPO_MB`,
-`REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`, `REPOMIND_ALLOW_LOCAL` (accept local paths; development only).
+`REPOMIND_MAX_FILES`, `REPOMIND_CLONE_DEPTH`, `REPOMIND_DATABASE_URL` or `DATABASE_URL` (use Postgres),
+`REPOMIND_INLINE_AUDITS`, `REPOMIND_TIME_BUDGET`, `REPOMIND_ALLOW_LOCAL` (accept local paths; development only).
 
 **Guest access.** The sign-in page offers a shared guest account (`guest@example.com` / `explore-repomind`). The
 password is public by design. Guests see each other's audits, cannot create or join workspaces or give verdicts,
@@ -413,7 +449,7 @@ can still get through.
 repomind/
   api.py             FastAPI app: auth, workspaces, audits, verdicts, memory, knowledge
   orchestrator.py    The pipeline: plans agents into waves and runs every stage
-  ingestion.py       Validated clone, size limits, manifests
+  ingestion.py       Validated clone (or GitHub archive without git), size limits, manifests
   intelligence.py    Code index: AST, symbols, complexity, import graph, duplication
   classifier.py      Repository traits that decide which checks apply
   knowledge.py       Retrieval over code chunks: BM25, symbols, dependency expansion
@@ -425,9 +461,11 @@ repomind/
   secret_scan.py     Secret detection and masking
   scoring.py         Parameter → category → overall score
   sandbox.py         Locked-down Docker execution
-  store.py           SQLite persistence
+  store.py           Persistence on SQLite or Postgres
   rubric.yaml        The scoring rubric
   static/            Dashboard and homepage
+index.py             Vercel entry point
+vercel.json          Function limits for Vercel
 evals/               Labelled benchmark and real-repository findings
 scripts/             Benchmark, real-repository check, memory evaluation, smoke test
 tests/               Unit, API, tenant isolation, precision, hostile repositories, browser
@@ -436,7 +474,8 @@ tests/               Unit, API, tenant isolation, precision, hostile repositorie
 ## Development
 
 ```bash
-pytest -q                                 # 200 tests: engine, pipeline, API, tenant isolation, LLM layer (stubbed), precision, browser
+pytest -q                                 # 221 tests: engine, pipeline, API, tenant isolation, LLM layer (stubbed), precision, browser
+REPOMIND_TEST_POSTGRES_URL=postgresql://... pytest tests/test_store.py   # also run the store tests on Postgres
 ruff check repomind tests scripts
 pip install -e ".[e2e]" && playwright install chromium   # enables the browser tests
 python scripts/smoke_test.py http://127.0.0.1:8000       # full user flow against a running server
@@ -456,6 +495,8 @@ CI runs ruff, the full test suite including browser tests, and the detection ben
 - **Dependency CVEs.** No vulnerability database lookup yet (OSV, pip-audit, npm audit). Only dependency hygiene is
   scored.
 - **Load testing.** Scalability findings are code-level risks, not measured under load.
+- **Large repositories on the free deployment.** An audit must finish within Vercel's 300 s limit, so very large
+  repositories are better audited locally or with Docker.
 - **Retrieval.** The knowledge index is lexical and structural. Embeddings would improve recall for natural-language
   queries.
 - **Scale-out.** Audits run on an in-process worker pool with SQLite. Several API replicas would need a shared queue
