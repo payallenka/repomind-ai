@@ -28,9 +28,11 @@ LANGUAGES = {
 CONFIG_NAMES = {"Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
                 "Makefile", "Procfile", ".env.example", ".dockerignore", ".gitignore", "nginx.conf"}
 CONFIG_EXT = {".yml", ".yaml", ".toml", ".ini", ".cfg", ".json", ".md", ".rst", ".txt", ".conf", ".tf", ".env", ".sh", ".prisma", ".hcl"}
-GENERATED = re.compile(r"(\.min\.(js|css)$|_pb2\.py$|\.pb\.go$|/migrations/versions/|/generated/)")
-EXAMPLE_PATH = re.compile(r"(^|/)(examples?|samples?|demos?|docs?|tutorials?|playground|sandbox|benchmarks?)(/|$)", re.I)
-TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|cypress|playwright)(/|$)|(^|/)(test_[^/]+|[^/]+_test\.(py|go)|[^/]+\.(test|spec)\.[jt]sx?)$")
+GENERATED = re.compile(r"(\.min\.(js|css)$|_pb2\.py$|\.pb\.go$|/migrations/versions/|/alembic/versions/|/generated/|/components/ui/)")   # components/ui: shadcn's vendored primitives
+EXAMPLE_PATH = re.compile(r"(^|/)(examples?|samples?|demos?|docs?|tutorials?|playground|sandbox|benchmarks?)(/|$)"
+                          r"|(^|/)[^/]*\b(demo|examples?|tutorial|playground)\b[^/]*\.ipynb$", re.I)
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|cypress|playwright)(/|$)|(^|/)(test_[^/]+|[^/]+_test\.(py|go)|[^/]+\.(test|spec)\.[jt]sx?)$"
+                       r"|(^|/)(__mocks__|__fixtures__|fixtures?|\.storybook)/|\.stories\.[jt]sx?$|(^|/)story_?[Hh]elpers?\.[jt]sx?$")
 
 
 @dataclass
@@ -217,7 +219,8 @@ def build_index(root: Path, settings: Settings) -> CodeIndex:
     _analyse_python(idx)
     _build_graph(idx)
     prod = {p for p, f in idx.files.items() if not f.non_production}
-    idx.cycles = _find_cycles({k: v & prod for k, v in idx.graph.items() if k in prod})
+    # Largest first, then by path: set order varies between processes, and a report must not.
+    idx.cycles = sorted(_find_cycles({k: v & prod for k, v in idx.graph.items() if k in prod}), key=lambda c: (-len(c), c))
     _find_duplicates(idx)
     return idx
 
@@ -342,7 +345,9 @@ def _collect_symbols(idx: CodeIndex, path: str, tree: ast.Module) -> None:
 
 # ---- dependency graph -----------------------------------------------------
 
-_JS_IMPORT = re.compile(r"""(?:import\s[^'"]*?from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)['"]([^'"]+)['"]""")
+# Static runtime imports only: `import type` is erased at compile time and `import()` loads lazily,
+# so neither can create a load-time cycle.
+_JS_IMPORT = re.compile(r"""(?:\bimport\s+(?!type\s)[^'"]*?\bfrom\s*|\brequire\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]""")
 
 
 def _module_name(path: str) -> str:
@@ -451,7 +456,37 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
 # ---- duplication ----------------------------------------------------------
 
 _WINDOW = 6
-_TRIVIAL = re.compile(r"^(import |from |#|//|[)\]}{(]+[,;]?$|else:|try:|pass$|return$|\"\"\"|''')")
+_TRIVIAL = re.compile(r"^(import |from |package |#|//|/?\*|(const|let|var) [\w{}:, ]+ = require\(|[)\]}{(]+[,;]?$|else:|try:|pass$|return$|\"\"\"|''')")
+# A bare name in a list (an import or export list, an enum) or a quoted Go import path: shared shape, not shared logic.
+_LIST_ITEM = re.compile(r"^(\.\.\.)?[\w$.]+,?$|^\w+\s*:\s*\w+,?$|^\w*\s*\"[^\"]*\"$")
+_SKIPPED_BLOCK = re.compile(
+    r"/\*.*?\*/"                                                    # block comments, including JSDoc
+    r"|^\s*import\b[^;]{0,3000}?\bfrom\s*['\"][^'\"\n]+['\"]"        # JS/TS imports, single or multi-line
+    r"|^\s*export\s*\{[^}]{0,3000}\}"                                  # export { a, b }
+    r"|^\s*module\.exports\s*=\s*\{[^}]{0,3000}\}"                     # module.exports = { a, b }
+    r"|^\s*import\s*\([^)]{0,3000}\)",                                  # Go import ( ... )
+    re.S | re.M)
+
+
+def _skipped_lines(sf: SourceFile, tree: ast.AST | None) -> set[int]:
+    """Lines that repeat across files without being duplicated logic: comments, docstrings,
+    import and export lists, and typing overload stubs."""
+    skip: set[int] = set()
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                skip.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+            elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                skip.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))     # docstrings
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                    decorator_name(d).rsplit(".", 1)[-1] == "overload" for d in node.decorator_list):
+                first = min([d.lineno for d in node.decorator_list] + [node.lineno])
+                skip.update(range(first, (node.end_lineno or node.lineno) + 1))
+    elif sf.lang != "python":
+        for m in _SKIPPED_BLOCK.finditer(sf.text):
+            start = sf.text.count("\n", 0, m.start()) + 1
+            skip.update(range(start, start + m.group(0).count("\n") + 1))
+    return skip
 
 
 def _find_duplicates(idx: CodeIndex) -> None:
@@ -459,10 +494,11 @@ def _find_duplicates(idx: CodeIndex) -> None:
     dup_lines: set[tuple[str, int]] = set()
     pairs: dict[tuple[str, str], DuplicateBlock] = {}
     for sf in idx.source_files():
+        skip = _skipped_lines(sf, idx.py_ast.get(sf.path))
         norm: list[tuple[int, str]] = []
         for i, line in enumerate(sf.text.splitlines(), 1):
             s = re.sub(r"\s+", " ", line.strip())
-            if len(s) > 3 and not _TRIVIAL.match(s):
+            if i not in skip and len(s) > 3 and not _TRIVIAL.match(s) and not _LIST_ITEM.match(s):
                 norm.append((i, s))
         for k in range(len(norm) - _WINDOW + 1):
             window = norm[k:k + _WINDOW]

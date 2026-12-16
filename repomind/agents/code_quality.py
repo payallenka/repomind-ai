@@ -17,6 +17,21 @@ ENTRYPOINT_DECORATORS = re.compile(r"(route|get|post|put|patch|delete|task|comma
                                    r"on_event|exception_handler|middleware|property|setter|cli|app\.|router\.|register|hook|receiver)")
 
 
+PYTHON_SHARE = 0.2      # below this share of first-party code, Python-only metrics are not reported
+
+
+def _judge_handler(handler: ast.ExceptHandler, fallback: bool) -> tuple[int, int, int]:
+    """(swallowed, bare, broad) for one except clause."""
+    body_is_pass = all(isinstance(s, (ast.Pass, ast.Continue)) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))
+                       for s in handler.body)
+    is_broad = handler.type is None or (isinstance(handler.type, ast.Name) and handler.type.id in {"Exception", "BaseException"})
+    if handler.type is None:
+        return 0, 1, 0
+    if is_broad and body_is_pass and not fallback:
+        return 1, 0, 0
+    return 0, 0, int(is_broad)
+
+
 class CodeQualityAgent(Agent):
     name = "code_quality"
     category = "code_quality"
@@ -35,6 +50,15 @@ class CodeQualityAgent(Agent):
                 res.assess(p, None, "No first-party source files found.")
             return
         funcs = [f for f in idx.functions if not idx.files[f.file].non_production]
+        # The AST checks below only read Python. In a repository that is mostly another language,
+        # a handful of Python scripts must not stand in for the whole codebase.
+        total_loc = sum(f.loc for f in src)
+        py_share = sum(f.loc for f in src if f.lang == "python") / max(1, total_loc)
+        python_led = py_share >= PYTHON_SHARE
+        if not python_led:
+            funcs = []
+        not_python = (f"Python is {py_share:.0%} of the first-party code, so the Python-only check does not "
+                      "represent this repository; the LLM review covers other languages.")
 
         # Modularity: file size distribution and god files.
         locs = [f.loc for f in src]
@@ -76,12 +100,12 @@ class CodeQualityAgent(Agent):
                          "Break the function into smaller steps, replace branching with lookup tables or polymorphism.",
                          [ctx.ev(f.file, f.lineno, note=f"complexity {f.complexity}")], confidence=1.0)
         else:
-            branchy = [len(re.findall(r"\b(if|for|while|case|catch|&&|\|\|)\b", f.text)) / max(1, f.loc) for f in src]
+            branchy = [len(re.findall(r"\b(if|for|while|case|catch|&&|\|\|)\b", f.text)) / max(1, f.loc) for f in src if f.lang != "python"] or [0.1]
             res.assess("complexity", scale(statistics.mean(branchy), 0.08, 0.3),
                        "Estimated from branch-keyword density (no Python AST available).")
 
         # Naming conventions (Python).
-        if funcs or idx.classes:
+        if funcs:
             bad_fn = [f for f in funcs if not SNAKE.match(f.name) and not f.name.startswith("test")
                       and not any("override" in d for d in f.decorators) and not re.match(r"^(setUp|tearDown|visit_|do_[A-Z])", f.name)]
             bad_cls = [c for c in idx.classes if not PASCAL.match(c.name)]
@@ -95,7 +119,8 @@ class CodeQualityAgent(Agent):
                          "Function names should be descriptive snake_case in Python.", "Rename to snake_case.",
                          [ctx.ev(f.file, f.lineno)], confidence=0.9)
         else:
-            res.assess("naming", None, "Naming is only checked statically for Python; LLM review covers other languages.")
+            res.assess("naming", None, "Naming is only checked statically for Python; LLM review covers other languages."
+                       if python_led else not_python)
 
         res.assess("solid", None, "Requires architecture reasoning (enable the LLM layer).")
 
@@ -115,7 +140,7 @@ class CodeQualityAgent(Agent):
                          "public API used by external callers.", "Remove it, or document it as public API.",
                          [ctx.ev(f.file, f.lineno)], confidence=0.55)
         else:
-            res.assess("dead_code", None, "No candidates (Python module-level functions) to check.")
+            res.assess("dead_code", None, "No candidates (Python module-level functions) to check." if python_led else not_python)
 
         # Exception handling.
         bare, swallowed, broad, handlers = 0, 0, 0, 0
@@ -123,33 +148,40 @@ class CodeQualityAgent(Agent):
             if idx.files[path].non_production:
                 continue
             for node in ast.walk(tree):
-                if not isinstance(node, ast.ExceptHandler):
+                if not isinstance(node, ast.Try):
                     continue
-                handlers += 1
-                body_is_pass = all(isinstance(s, (ast.Pass, ast.Continue)) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)) for s in node.body)
-                is_broad = node.type is None or (isinstance(node.type, ast.Name) and node.type.id in {"Exception", "BaseException"})
-                if node.type is None:
-                    bare += 1
-                    res.find("exception_handling", "Bare `except:` clause", Severity.medium,
-                             "A bare except also catches KeyboardInterrupt and SystemExit and hides real failures.",
-                             "Catch the specific exceptions you expect, and log or re-raise the rest.",
-                             [ctx.ev(path, node.lineno)], confidence=1.0)
-                elif is_broad and body_is_pass:
-                    swallowed += 1
-                    res.find("exception_handling", "Exception silently swallowed", Severity.medium,
-                             "`except Exception: pass` discards errors without logging, making failures invisible.",
-                             "Log the exception with context, or narrow the exception type.",
-                             [ctx.ev(path, node.lineno)], confidence=1.0)
-                elif is_broad:
-                    broad += 1
+                # `try: x = parse(...)  except Exception: pass` keeps the default x already had: a fallback, not a lost error.
+                fallback = all(isinstance(s, (ast.Assign, ast.AnnAssign)) and all(isinstance(t, ast.Name) for t in
+                               (s.targets if isinstance(s, ast.Assign) else [s.target])) for s in node.body)
+                for handler in node.handlers:
+                    handlers += 1
+                    swallowed_here, bare_here, broad_here = _judge_handler(handler, fallback)
+                    bare += bare_here
+                    swallowed += swallowed_here
+                    broad += broad_here
+                    if bare_here:
+                        res.find("exception_handling", "Bare `except:` clause", Severity.medium,
+                                 "A bare except also catches KeyboardInterrupt and SystemExit and hides real failures.",
+                                 "Catch the specific exceptions you expect, and log or re-raise the rest.",
+                                 [ctx.ev(path, handler.lineno)], confidence=1.0)
+                    elif swallowed_here:
+                        res.find("exception_handling", "Exception silently swallowed", Severity.medium,
+                                 "`except Exception: pass` discards errors without logging, making failures invisible.",
+                                 "Log the exception with context, or narrow the exception type.",
+                                 [ctx.ev(path, handler.lineno)], confidence=1.0)
+        js_catches = sum(len(re.findall(r"\bcatch\s*(\([^)]*\))?\s*\{", f.text)) for f in src if f.lang in {"javascript", "typescript"})
         js_empty = idx.text_search(r"catch\s*(\(\s*\w*\s*\))?\s*\{\s*\}", include_configs=False, limit=20)
         for f, ln, _ in js_empty[:5]:
-            res.find("exception_handling", "Empty catch block", Severity.medium, "Errors are caught and discarded.",
+            res.find("exception_handling", "Empty catch block", Severity.low, "Errors are caught and discarded.",
                      "Handle, log or rethrow the error.", [ctx.ev(f, ln)], confidence=1.0)
         bad = bare + swallowed + len(js_empty)
-        if handlers or js_empty:
-            res.assess("exception_handling", scale(bad / max(1, handlers + len(js_empty)), 0, 0.3) - min(20, broad),
-                       f"{handlers} Python handlers: {bare} bare, {swallowed} swallowed, {broad} broad; {len(js_empty)} empty JS catch blocks.")
+        n_handlers = handlers + js_catches
+        if n_handlers:
+            res.assess("exception_handling", scale(bad / n_handlers, 0, 0.3) - min(20, 20 * broad / n_handlers),
+                       f"{handlers} Python handlers: {bare} bare, {swallowed} swallowed, {broad} broad; "
+                       f"{len(js_empty)} of {js_catches} JS/TS catch blocks empty.")
+        elif any(f.lang in {"go", "rust"} for f in src):
+            res.assess("exception_handling", None, "Errors are returned as values (Go/Rust); not measured statically.")
         else:
             res.assess("exception_handling", 55, "No exception handling found at all; failures propagate unhandled.")
 

@@ -225,10 +225,13 @@ class ArchitectureAgent(Agent):
 
 
 def _any_edge_file(idx, a: str, b: str) -> str:
-    for src, targets in idx.graph.items():
-        if _group_of(src) == a and any(_group_of(t) == b for t in targets):
+    """The first production file (in path order, so every run agrees) in `a` that imports from `b`."""
+    for src in sorted(idx.graph):
+        if idx.files.get(src) and idx.files[src].non_production:
+            continue
+        if _group_of(src) == a and any(_group_of(t) == b for t in idx.graph[src]):
             return src
-    return next(iter(idx.graph))
+    return min(idx.graph)
 
 
 def _mid(name: str) -> str:
