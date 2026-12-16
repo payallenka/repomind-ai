@@ -11,11 +11,12 @@ from pathlib import Path
 
 from ..external import run_tool, tool
 from ..models import AgentResult, Kind, Severity
-from ..secret_scan import ENV_FILE
+from ..secret_scan import ENV_FILE, non_production
 from .base import Agent, AuditContext, call_name
 
 SENSITIVE = re.compile(r"(?i)(password|passwd|secret|token|api_key|apikey|authorization|credit_card|ssn)")
 SQL_WORDS = re.compile(r"(?i)\b(select|insert|update|delete)\b.+\b(from|into|set|where)\b")
+TEST_IMAGE = re.compile(r"(?i)(^|/)(tests?|e2e|\.devcontainer)/|Dockerfile[.-]?(test|playwright|cypress|e2e|dev|ci)\b")
 BANDIT_MAP = {"B105": "secrets", "B106": "secrets", "B107": "secrets", "B608": "injection", "B602": "injection",
               "B605": "injection", "B604": "injection", "B307": "injection", "B102": "injection", "B301": "insecure_config",
               "B506": "insecure_config", "B501": "insecure_config", "B201": "insecure_config", "B104": "insecure_config",
@@ -44,17 +45,18 @@ class SecurityAgent(Agent):
         res.facts["committed_env_files"] = [p for p in idx.configs if ENV_FILE.search(p)]
 
         def non_prod(f: str) -> bool:
-            return bool(re.search(r"(test|spec|fixture|example|sample|mock|demo|tutorial)", f, re.I)) or f.endswith((".md", ".rst", ".txt")) \
-                or (f in idx.files and idx.files[f].non_production) or bool(re.match(r"docs?/", f))
+            return non_production(f, idx)
         ranked = sorted(scan.hits, key=lambda h: non_prod(h.file))       # production hits first
         real = sum(1 for h in scan.hits if not non_prod(h.file))
         for hit in ranked[:15]:
             in_test = non_prod(hit.file)
+            where = (" (test, example or documentation file)." if in_test else
+                     ". It is no longer in the current file, but anyone who clones the repository can read it from history."
+                     if not hit.line else ". Anyone with read access, and the full git history, has it.")
             res.find("secrets", f"{hit.label} in {hit.file}", Severity.low if in_test else Severity.critical,
-                     "A credential-like value is committed to the repository" + (" (test, example or documentation file)." if in_test else
-                     ". Anyone with read access, and the full git history, has it."),
+                     "A credential-like value is committed to the repository" + where,
                      "Revoke and rotate the credential, remove it from history, and load it from the environment or a secret manager.",
-                     [ctx.ev(hit.file, hit.line)], source=hit.source, confidence=0.9 if hit.source != "tool:pattern" else 0.8)
+                     [ctx.ev(hit.file, hit.line or None)], source=hit.source, confidence=0.9 if hit.source != "tool:pattern" else 0.8)
         res.assess("secrets", max(0, 95 - 35 * real - min(10, len(scan.hits) - real)),
                    f"{len(scan.hits)} secret candidates ({real} outside tests); scanners: {', '.join(tools_used + ['patterns'])}.")
 
@@ -69,6 +71,8 @@ class SecurityAgent(Agent):
                 rel = issue["filename"]
                 if idx.files.get(rel) and idx.files[rel].non_production:
                     continue
+                if param == "password_storage" and not re.search(r"(?i)pass|pwd", issue.get("code", "")):
+                    continue  # a fast hash for a checksum, cache key or HMAC digest is not password storage
                 bandit_by_param[param] = bandit_by_param.get(param, 0) + 1
                 if param == "secrets":
                     continue  # covered by the secret scanners above
@@ -188,14 +192,23 @@ class SecurityAgent(Agent):
              "Disabling verification allows man-in-the-middle attacks.", "Keep verification on; configure a CA bundle if needed."),
             (r"jwt\.decode\([^)]*(verify\s*=\s*False|options\s*=\s*\{[^}]*verify_signature['\"]?\s*:\s*False)|algorithms\s*=\s*\[\s*['\"]none['\"]", "JWT signature verification disabled", Severity.critical,
              "Tokens are accepted without checking their signature, so anyone can forge one.", "Always verify signatures with a pinned algorithm list."),
-            (r"pickle\.loads?\(|yaml\.load\((?![^)]*Loader=yaml\.SafeLoader)|marshal\.loads", "Unsafe deserialization", Severity.high,
+        ]
+        # Python only: in JavaScript, js-yaml 4's load() is the safe loader, and pickle/marshal do not exist.
+        python_checks = [
+            (r"\bpickle\.loads?\(|\byaml\.load\((?![^)]*Loader\s*=\s*(yaml\.)?C?SafeLoader)|\bmarshal\.loads?\(", "Unsafe deserialization", Severity.high,
              "Deserialising untrusted data with pickle/yaml.load can execute code.", "Use json or yaml.safe_load for untrusted input."),
         ]
         cfg_hits = 0
-        for rx, title, sev, desc, rec in checks:
-            for f, ln, _ in idx.text_search(rx, include_configs=True, limit=4):
+        for python_only, (rx, title, sev, desc, rec) in [(False, c) for c in checks] + [(True, c) for c in python_checks]:
+            reported = 0
+            for f, ln, _ in idx.text_search(rx, include_configs=not python_only, limit=40):
                 if (idx.files.get(f) and idx.files[f].non_production) or re.search(r"(example|sample|test)", f, re.I):
                     continue
+                if python_only and not (idx.files.get(f) and idx.files[f].lang == "python"):
+                    continue
+                if reported == 4:
+                    break
+                reported += 1
                 cfg_hits += 1
                 res.find("insecure_config", title, sev, desc, rec, [ctx.ev(f, ln)], source="tool:pattern", confidence=0.85)
         n_cfg = cfg_hits + bandit_by_param.get("insecure_config", 0)
@@ -215,12 +228,15 @@ class SecurityAgent(Agent):
                        f"{len(spots)} prompts embed request data directly; side-effecting tools {'present' if tools_with_side_effects else 'not found'}.")
 
         # ---- container security ------------------------------------------
-        dockerfiles = {p: t for p, t in idx.configs.items() if p.rsplit("/", 1)[-1].startswith("Dockerfile")}
+        dockerfiles = {p: t for p, t in idx.configs.items() if p.rsplit("/", 1)[-1].startswith("Dockerfile")
+                       and not TEST_IMAGE.search(p)}
         if dockerfiles:
             problems = 0
             for p, text in dockerfiles.items():
                 lines = text.splitlines()
-                if not re.search(r"^\s*USER\s+(?!root\b)\S+", text, re.M | re.I):
+                final = (re.findall(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", text, re.M | re.I) or [""])[-1].lower()
+                nonroot_base = final == "scratch" or re.search(r"distroless|chainguard|:nonroot|-nonroot", final)
+                if not nonroot_base and not re.search(r"^\s*USER\s+(?!root\b)\S+", text, re.M | re.I):
                     problems += 1
                     res.find("container_security", "Container runs as root", Severity.medium,
                              "No non-root USER is set, so a compromise of the app is root inside the container.",
