@@ -130,7 +130,7 @@ and can be edited freely. It is validated on load.
 
 | Status | Meaning |
 |---|---|
-| `verified` | Confirmed by a deterministic tool (Bandit, gitleaks, AST check), a full-repository absence scan, or a reproduction test that passed in the sandbox |
+| `verified` (shown as "evidence found") | Confirmed by a deterministic tool (Bandit, gitleaks, AST check), a full-repository absence scan, or a reproduction test that passed in the sandbox |
 | `potential` | The cited code exists, but the claim is a judgement (model review or heuristic) |
 | `unverified` | No evidence can be attached, e.g. README novelty claims |
 | `refuted` | Cited file, line or quoted code does not exist, or the critic rejected it. Shown for transparency, never scored |
@@ -230,6 +230,30 @@ if either gets worse.
 
 Read these numbers as a regression gate, not as accuracy on unseen code: the sample is small and the checks were
 developed against it. The benchmark covers static analysis only; findings from the LLM are not measured yet.
+
+## Real-repository check
+
+```bash
+python scripts/realworld.py            # all repositories; add a name to run one
+```
+
+`evals/realworld.yaml` pins seven public repositories (Python, TypeScript, Go and JavaScript: a library, two API
+templates, a large Kubernetes UI, two RAG apps and a set of Go examples) to exact commits. Every finding RepoMind
+reports on them was checked against the cited code and labelled true or false. The labels also list 101 false alarms
+found on the first run, each with the reason, and their causes are now fixed: test fixtures and documentation reported
+as secrets, gitleaks lines taken from old commits, Python-only rules applied to JavaScript, AI checks triggered by
+words like "embed" anywhere in a repository, import lists counted as duplication, and others. `tests/test_precision.py`
+pins each cause with a small test.
+
+Current result: **55 findings, all confirmed, 0 false alarms**. The script fails when a labelled false alarm returns
+or a finding nobody has reviewed appears, so a new finding has to be checked before it is accepted.
+
+What this does and does not show:
+
+- It is static analysis only. The LLM layer is off, so runs are repeatable and free; model findings are not covered.
+- It measures false alarms, not missed issues. A repository can still have problems RepoMind does not report.
+- Seven repositories are a sample. A new codebase can hit a pattern none of them has; when it does, add the
+  repository here, label its findings, and fix the cause.
 
 ## Gating CI on a score
 

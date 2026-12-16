@@ -1,0 +1,503 @@
+# Real repositories at pinned commits. Every finding RepoMind reports on them is listed under
+# "findings" with a verdict, given after reading the cited code:
+#   true  - a real issue, correctly located
+#   false - a false alarm; "why" says what the code actually is
+# scripts/realworld.py fails if a false alarm returns or an unreviewed finding appears.
+repositories:
+- name: itsdangerous
+  url: https://github.com/pallets/itsdangerous
+  commit: 672971d66a2ef9f85151e53283113f33d642dabd
+  findings:
+    documentation | README is missing installation | README.md:1:
+      verdict: 'true'
+      why: The README has no such section and no equivalent command or example.
+    security | No automated dependency vulnerability scanning | repository:
+      verdict: 'true'
+      why: No Dependabot, Renovate, pip-audit, npm audit, trivy or similar is configured.
+    ? code_quality | Duplicated block between src/itsdangerous/serializer.py and src/itsdangerous/serializer.py | src/itsdangerous/serializer.py:113
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between src/itsdangerous/serializer.py and src/itsdangerous/signer.py | src/itsdangerous/serializer.py:49
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    code_quality | Exception silently swallowed | src/itsdangerous/timed.py:114:
+      verdict: 'false'
+      why: try assigns a value with a default kept on failure; deliberate fallback.
+    documentation | README is missing installation, configuration | README.md:1:
+      verdict: 'false'
+      why: Section exists (heading, quick start, install command or example); old parser read code-block comments as headings.
+    ? security | Hard-coded credential in tests/test_itsdangerous/test_serializer.py | tests/test_itsdangerous/test_serializer.py:171
+    : verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    ? security | Hard-coded credential in tests/test_itsdangerous/test_serializer.py | tests/test_itsdangerous/test_serializer.py:38
+    : verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/test_itsdangerous/test_signer.py | tests/test_itsdangerous/test_signer.py:21:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/test_itsdangerous/test_timed.py | tests/test_itsdangerous/test_timed.py:32:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/test_itsdangerous/test_timed.py | tests/test_itsdangerous/test_timed.py:99:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/test_itsdangerous/test_url_safe.py | tests/test_itsdangerous/test_url_safe.py:14:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/test_itsdangerous/test_url_safe.py | tests/test_itsdangerous/test_url_safe.py:24:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | hashlib (B324) | src/itsdangerous/signer.py:45:
+      verdict: 'false'
+      why: SHA-1 is the HMAC digest, not password storage.
+- name: fastapi-template
+  url: https://github.com/fastapi/full-stack-fastapi-template
+  commit: a79cf1cd4c4b3884b24a9361844726736ae423fb
+  findings:
+    backend | No rate limiting on public API | repository:
+      verdict: 'true'
+      why: No rate-limit middleware or library is used.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/AddUser.tsx and frontend/src/components/Admin/EditUser.tsx | frontend/src/components/Admin/AddUser.tsx:56
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/AddUser.tsx and frontend/src/components/Items/AddItem.tsx | frontend/src/components/Admin/AddUser.tsx:56
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/AddUser.tsx and frontend/src/routes/signup.tsx | frontend/src/components/Admin/AddUser.tsx:60
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/DeleteUser.tsx and frontend/src/components/Items/DeleteItem.tsx | frontend/src/components/Admin/DeleteUser.tsx:41
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/components/Items/AddItem.tsx and frontend/src/components/Items/EditItem.tsx | frontend/src/components/Items/AddItem.tsx:62
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    documentation | README is missing installation, configuration | README.md:1:
+      verdict: 'true'
+      why: The README has no such section and no equivalent command or example.
+    security | Container runs as root | backend/Dockerfile:1:
+      verdict: 'true'
+      why: Final image stage has no non-root USER.
+    'backend | State-changing endpoint without visible auth: POST /users/ | backend/app/api/routes/private.py:24':
+      verdict: 'false'
+      why: The private router is only mounted in the local/development environment.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/AddUser.tsx and frontend/src/components/Admin/EditUser.tsx | frontend/src/components/Admin/AddUser.tsx:12
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/AddUser.tsx and frontend/src/components/Items/AddItem.tsx | frontend/src/components/Admin/AddUser.tsx:12
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/AddUser.tsx and frontend/src/components/Items/EditItem.tsx | frontend/src/components/Admin/AddUser.tsx:12
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between frontend/src/components/Admin/DeleteUser.tsx and frontend/src/components/Items/DeleteItem.tsx | frontend/src/components/Admin/DeleteUser.tsx:11
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between frontend/src/components/Items/AddItem.tsx and frontend/src/components/Items/EditItem.tsx | frontend/src/components/Items/AddItem.tsx:23
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Possibly unused function downgrade | backend/app/alembic/versions/1a31ce608336_add_cascade_delete_relationships.py:30
+    : verdict: 'false'
+      why: Alembic migration hooks are called by Alembic.
+    ? code_quality | Possibly unused function downgrade | backend/app/alembic/versions/9c0a54914c78_add_max_length_for_string_varchar_.py:46
+    : verdict: 'false'
+      why: Alembic migration hooks are called by Alembic.
+    ? code_quality | Possibly unused function upgrade | backend/app/alembic/versions/1a31ce608336_add_cascade_delete_relationships.py:20
+    : verdict: 'false'
+      why: Alembic migration hooks are called by Alembic.
+    ? code_quality | Possibly unused function upgrade | backend/app/alembic/versions/9c0a54914c78_add_max_length_for_string_varchar_.py:20
+    : verdict: 'false'
+      why: Alembic migration hooks are called by Alembic.
+    ? code_quality | Possibly unused function upgrade | backend/app/alembic/versions/d98dd8ec85a3_edit_replace_id_integers_in_all_models_.py:21
+    : verdict: 'false'
+      why: Alembic migration hooks are called by Alembic.
+    performance | Unbounded result set (session.exec().all) | backend/app/api/routes/items.py:27:
+      verdict: 'false'
+      why: The statement is built with .offset().limit().
+    performance | Unbounded result set (session.exec().all) | backend/app/api/routes/items.py:42:
+      verdict: 'false'
+      why: The statement is built with .offset().limit().
+    performance | Unbounded result set (session.exec().all) | backend/app/api/routes/users.py:48:
+      verdict: 'false'
+      why: The statement is built with .offset().limit().
+    security | Container runs as root | frontend/Dockerfile.playwright:1:
+      verdict: 'false'
+      why: Test image for Playwright, not shipped.
+- name: node-express-boilerplate
+  url: https://github.com/hagopj13/node-express-boilerplate
+  commit: 179ae84efec61b14206d0305d941daed6c6d07f9
+  findings:
+    architecture | Bidirectional dependency between src/config and src/models | src/config/passport.js:1:
+      verdict: 'true'
+      why: Each package imports the other at runtime.
+    architecture | No caching strategy | repository:
+      verdict: 'true'
+      why: No response or data cache is used (ParamCache in rags caches builder settings, not results).
+    devops | No health-check endpoint | repository:
+      verdict: 'true'
+      why: No health or readiness endpoint exists.
+    security | No automated dependency vulnerability scanning | repository:
+      verdict: 'true'
+      why: No Dependabot, Renovate, pip-audit, npm audit, trivy or similar is configured.
+    'backend | State-changing endpoint without visible auth: POST /logout | src/routes/v1/auth.route.js:11':
+      verdict: 'false'
+      why: Logout takes the refresh token in the body; public by design.
+    'backend | State-changing endpoint without visible auth: POST /send-verification-email | src/routes/v1/auth.route.js:15':
+      verdict: 'false'
+      why: The route has auth() middleware.
+    ? code_quality | Duplicated block between src/controllers/auth.controller.js and src/validations/auth.validation.js | src/controllers/auth.controller.js:50
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between src/controllers/user.controller.js and src/validations/user.validation.js | src/controllers/user.controller.js:37
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between src/routes/v1/auth.route.js and src/routes/v1/auth.route.js | src/routes/v1/auth.route.js:32
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between src/routes/v1/auth.route.js and src/routes/v1/user.route.js | src/routes/v1/auth.route.js:33
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between src/routes/v1/user.route.js and src/routes/v1/user.route.js | src/routes/v1/user.route.js:155
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    database | No schema migrations | repository:
+      verdict: 'false'
+      why: 'MongoDB/mongoose: no SQL schema to migrate.'
+    devops | No CI/CD pipeline | repository:
+      verdict: 'false'
+      why: CI exists (.travis.yml / make test) and runs the tests.
+    security | Hard-coded credential in tests/fixtures/user.fixture.js | tests/fixtures/user.fixture.js:6:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:124:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:275:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:28:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:289:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:301:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:314:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:326:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:75:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    security | Hard-coded credential in tests/integration/auth.test.js | tests/integration/auth.test.js:79:
+      verdict: 'false'
+      why: Sample password in a test or fixture, not a credential.
+    ? security | Uncovered a JSON Web Token, which may lead to unauthorized access to web applications and sensitive user data. in src/docs/components.yml | src/docs/components.yml:31
+    : verdict: 'false'
+      why: Example token in API documentation (JSDoc / swagger docs).
+    ? security | Uncovered a JSON Web Token, which may lead to unauthorized access to web applications and sensitive user data. in src/routes/v1/auth.route.js | src/routes/v1/auth.route.js:138
+    : verdict: 'false'
+      why: Example token in API documentation (JSDoc / swagger docs).
+    ? security | Uncovered a JSON Web Token, which may lead to unauthorized access to web applications and sensitive user data. in src/routes/v1/auth.route.js | src/routes/v1/auth.route.js:140
+    : verdict: 'false'
+      why: Example token in API documentation (JSDoc / swagger docs).
+    ? security | Uncovered a JSON Web Token, which may lead to unauthorized access to web applications and sensitive user data. in src/routes/v1/auth.route.js | src/routes/v1/auth.route.js:141
+    : verdict: 'false'
+      why: Example token in API documentation (JSDoc / swagger docs).
+    ? security | Uncovered a JSON Web Token, which may lead to unauthorized access to web applications and sensitive user data. in src/routes/v1/auth.route.js | src/routes/v1/auth.route.js:164
+    : verdict: 'false'
+      why: Example token in API documentation (JSDoc / swagger docs).
+    testing | Tests are not run in CI | repository:
+      verdict: 'false'
+      why: CI exists (.travis.yml / make test) and runs the tests.
+- name: headlamp
+  url: https://github.com/payallenka/headlamp
+  commit: b1820e1cffe31f6dd73337889c5b6f777b71d5c9
+  findings:
+    architecture | Bidirectional dependency between app/electron and app/scripts | app/electron/main.ts:1:
+      verdict: 'true'
+      why: Each package imports the other at runtime.
+    ? code_quality | Circular import between 2 modules | frontend/src/components/common/Resource/CreateResourceForm/CreateResourceForm.tsx:1
+    : verdict: 'true'
+      why: Runtime (non-type) imports form this cycle.
+    code_quality | Circular import between 31 modules | frontend/src/components/DetailsViewSection/DetailsViewSection.tsx:1:
+      verdict: 'true'
+      why: Runtime (non-type) imports form this cycle.
+    code_quality | Circular import between 4 modules | frontend/src/components/Sidebar/NavigationTabs.tsx:1:
+      verdict: 'true'
+      why: Runtime (non-type) imports form this cycle.
+    code_quality | Circular import between 4 modules | frontend/src/lib/k8s/crd.ts:1:
+      verdict: 'true'
+      why: Runtime (non-type) imports form this cycle.
+    ? code_quality | Duplicated block between app/electron/plugin-management.ts and plugins/pluginctl/src/plugin-management.js | app/electron/plugin-management.ts:755
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    code_quality | Duplicated block between app/scripts/esrp.js and app/windows/codesign.js | app/scripts/esrp.js:30:
+      verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/components/compositePodGroup/Details.tsx and frontend/src/components/podGroup/Details.tsx | frontend/src/components/compositePodGroup/Details.tsx:25
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/lib/k8s/daemonSet.ts and frontend/src/lib/k8s/statefulSet.ts | frontend/src/lib/k8s/daemonSet.ts:77
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between frontend/src/lib/themes.ts and plugins/headlamp-plugin/src/additional.d.ts | frontend/src/lib/themes.ts:23
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    code_quality | Empty catch block | plugins/headlamp-plugin/check-storybook.mjs:97:
+      verdict: 'true'
+      why: The catch body is empty, so the error is discarded.
+    'code_quality | Very large module: app/electron/main.ts (1685 LOC) | app/electron/main.ts:1':
+      verdict: 'true'
+      why: File is that size; long modules are a real maintainability cost.
+    'code_quality | Very large module: backend/cmd/headlamp.go (3256 LOC) | backend/cmd/headlamp.go:1':
+      verdict: 'true'
+      why: File is that size; long modules are a real maintainability cost.
+    'code_quality | Very large module: backend/cmd/multiplexer.go (1643 LOC) | backend/cmd/multiplexer.go:1':
+      verdict: 'true'
+      why: File is that size; long modules are a real maintainability cost.
+    ? 'code_quality | Very large module: frontend/src/components/common/Resource/Resource.tsx (1967 LOC) | frontend/src/components/common/Resource/Resource.tsx:1'
+    : verdict: 'true'
+      why: File is that size; long modules are a real maintainability cost.
+    ? 'code_quality | Very large module: plugins/headlamp-plugin/bin/headlamp-plugin.js (1838 LOC) | plugins/headlamp-plugin/bin/headlamp-plugin.js:1'
+    : verdict: 'true'
+      why: File is that size; long modules are a real maintainability cost.
+    documentation | README is missing configuration | README.md:1:
+      verdict: 'true'
+      why: The README has no such section and no equivalent command or example.
+    genai | No LLM evaluation / regression suite | repository:
+      verdict: 'true'
+      why: No evaluation set, metrics or eval tooling in the AI code.
+    security | Container runs as root | Dockerfile.plugins:1:
+      verdict: 'true'
+      why: Final image stage has no non-root USER.
+    architecture | Bidirectional dependency between app/electron and app/scripts | app/electron/build-manifest.test.ts:1:
+      verdict: 'false'
+      why: Anchored on a test file.
+    code_quality | Circular import between 2 modules | frontend/src/components/common/Resource/RollbackButton.tsx:1:
+      verdict: 'false'
+      why: The cycle only exists through `import type`, which is erased at compile time.
+    code_quality | Circular import between 294 modules | frontend/src/components/App/AppLogo.tsx:1:
+      verdict: 'false'
+      why: The cycle only exists through `import type`, which is erased at compile time.
+    code_quality | Circular import between 3 modules | frontend/src/helpers/clusterPresentation.ts:1:
+      verdict: 'false'
+      why: The cycle only exists through `import type`, which is erased at compile time.
+    ? code_quality | Duplicated block between frontend/src/components/common/SimpleTable.stories.tsx and frontend/src/components/common/Table/Table.stories.tsx | frontend/src/components/common/SimpleTable.stories.tsx:35
+    : verdict: 'false'
+      why: Storybook stories and story fixtures, not product code.
+    ? code_quality | Duplicated block between frontend/src/components/pod/storyHelper.ts and frontend/src/components/pod/storyHelper.ts | frontend/src/components/pod/storyHelper.ts:319
+    : verdict: 'false'
+      why: Storybook stories and story fixtures, not product code.
+    ? code_quality | Duplicated block between frontend/src/components/resourceMap/GraphView.stories.tsx and frontend/src/components/resourceMap/GraphView.stories.tsx | frontend/src/components/resourceMap/GraphView.stories.tsx:71
+    : verdict: 'false'
+      why: Storybook stories and story fixtures, not product code.
+    ? code_quality | Duplicated block between frontend/src/lib/k8s/daemonSet.ts and frontend/src/lib/k8s/statefulSet.ts | frontend/src/lib/k8s/daemonSet.ts:79
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between frontend/src/lib/themes.ts and plugins/headlamp-plugin/src/additional.d.ts | frontend/src/lib/themes.ts:10
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    documentation | README is missing usage, configuration | README.md:1:
+      verdict: 'false'
+      why: Section exists (heading, quick start, install command or example); old parser read code-block comments as headings.
+    genai | Model output parsed as JSON without schema enforcement | .github/scripts/test-release-provenance.py:64:
+      verdict: 'false'
+      why: 'Not an AI project: the trait came from the word ''embed'' or an unused dependency.'
+    genai | Model output parsed as JSON without schema enforcement | .github/scripts/test-release-provenance.py:69:
+      verdict: 'false'
+      why: 'Not an AI project: the trait came from the word ''embed'' or an unused dependency.'
+    security | Container runs as root | docker-extension/Dockerfile:1:
+      verdict: 'false'
+      why: Final stage is FROM scratch.
+    ? security | Detected a Generic API Key, potentially exposing access to various services and sensitive operations. in charts/headlamp/tests/expected_templates/oidc-auto-login.yaml | charts/headlamp/tests/expected_templates/oidc-auto-login.yaml:24
+    : verdict: 'false'
+      why: Test fixture or rendered test template value, not a credential.
+    ? security | Detected a Generic API Key, potentially exposing access to various services and sensitive operations. in frontend/src/components/common/Resource/EditButton.test.tsx | frontend/src/components/common/Resource/EditButton.test.tsx:452
+    : verdict: 'false'
+      why: Test fixture or rendered test template value, not a credential.
+    ? security | Detected a Generic API Key, potentially exposing access to various services and sensitive operations. in frontend/src/components/common/Resource/EditButton.test.tsx | frontend/src/components/common/Resource/EditButton.test.tsx:506
+    : verdict: 'false'
+      why: Test fixture or rendered test template value, not a credential.
+    ? security | Detected a Generic API Key, potentially exposing access to various services and sensitive operations. in frontend/src/components/resourceMap/nodes/KubeObjectStatus.tsx | frontend/src/components/resourceMap/nodes/KubeObjectStatus.tsx:25
+    : verdict: 'false'
+      why: gitleaks line from an old commit; today that line is an import, and the value is an API group name.
+    ? security | Detected a Generic API Key, potentially exposing access to various services and sensitive operations. in frontend/src/lib/k8s/api/v2/hooks.test.tsx | frontend/src/lib/k8s/api/v2/hooks.test.tsx:1786
+    : verdict: 'false'
+      why: Test fixture or rendered test template value, not a credential.
+    ? security | Detected a Generic API Key, potentially exposing access to various services and sensitive operations. in frontend/src/lib/k8s/api/v2/hooks.test.tsx | frontend/src/lib/k8s/api/v2/hooks.test.tsx:1833
+    : verdict: 'false'
+      why: Test fixture or rendered test template value, not a credential.
+    ? security | Hard-coded credential in frontend/src/components/common/Resource/Resource.tsx | frontend/src/components/common/Resource/Resource.tsx:2180
+    : verdict: 'false'
+      why: '`secret: ''secretName''` is a field-name map, not a credential.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/cluster-api.yaml | charts/headlamp/tests/expected_templates/cluster-api.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/custom-exec-probes.yaml | charts/headlamp/tests/expected_templates/custom-exec-probes.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/custom-mixed-probes.yaml | charts/headlamp/tests/expected_templates/custom-mixed-probes.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/custom-tcp-grpc-probes.yaml | charts/headlamp/tests/expected_templates/custom-tcp-grpc-probes.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/oidc-auto-login.yaml | charts/headlamp/tests/expected_templates/oidc-auto-login.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/pvc-enabled.yaml | charts/headlamp/tests/expected_templates/pvc-enabled.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/service-external-traffic-policy.yaml |
+      charts/headlamp/tests/expected_templates/service-external-traffic-policy.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    ? security | Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments in charts/headlamp/tests/expected_templates/session-ttl.yaml | charts/headlamp/tests/expected_templates/session-ttl.yaml:17
+    : verdict: 'false'
+      why: '`kind: Secret` in an expected test template; no secret value.'
+    security | Unsafe deserialization | frontend/src/components/cluster/KubeConfigLoader.tsx:555:
+      verdict: 'false'
+      why: js-yaml 4 load() is the safe loader; the rule is Python-only.
+    security | Unsafe deserialization | frontend/src/components/common/Resource/CreateButton.tsx:79:
+      verdict: 'false'
+      why: js-yaml 4 load() is the safe loader; the rule is Python-only.
+    security | Unsafe deserialization | frontend/src/components/common/Resource/CreateResourceForm/CreateResourceForm.tsx:1020:
+      verdict: 'false'
+      why: js-yaml 4 load() is the safe loader; the rule is Python-only.
+    security | Unsafe deserialization | frontend/src/helpers/backstageMessageReceiver.ts:136:
+      verdict: 'false'
+      why: js-yaml 4 load() is the safe loader; the rule is Python-only.
+- name: pdf-chatbot
+  url: https://github.com/mayooear/ai-pdf-chatbot-langchain
+  commit: 4b2647c41992a50b72ff6befb9a0bd71461e3dbe
+  findings:
+    devops | No health-check endpoint | repository:
+      verdict: 'true'
+      why: No health or readiness endpoint exists.
+    devops | Service is not containerised | repository:
+      verdict: 'true'
+      why: No Dockerfile in the repository.
+    genai | Dense-only retrieval | repository:
+      verdict: 'true'
+      why: Retrieval is vector-only; there is no BM25 or hybrid stage.
+    genai | No LLM evaluation / regression suite | repository:
+      verdict: 'true'
+      why: No evaluation set, metrics or eval tooling in the AI code.
+    genai | RAG pipeline has no evaluation | repository:
+      verdict: 'true'
+      why: No evaluation set, metrics or eval tooling in the AI code.
+    security | No automated dependency vulnerability scanning | repository:
+      verdict: 'true'
+      why: No Dependabot, Renovate, pip-audit, npm audit, trivy or similar is configured.
+    testing | Tests are not run in CI | repository:
+      verdict: 'true'
+      why: CI only checks formatting and linting; it never runs the tests.
+    ? code_quality | Duplicated block between frontend/components/ui/alert-dialog.tsx and frontend/components/ui/sheet.tsx | frontend/components/ui/alert-dialog.tsx:49
+    : verdict: 'false'
+      why: shadcn/ui vendored primitives, generated by its CLI.
+    ? code_quality | Duplicated block between frontend/components/ui/command.tsx and frontend/components/ui/context-menu.tsx | frontend/components/ui/command.tsx:128
+    : verdict: 'false'
+      why: shadcn/ui vendored primitives, generated by its CLI.
+    ? code_quality | Duplicated block between frontend/components/ui/command.tsx and frontend/components/ui/menubar.tsx | frontend/components/ui/command.tsx:128
+    : verdict: 'false'
+      why: shadcn/ui vendored primitives, generated by its CLI.
+    ? code_quality | Duplicated block between frontend/components/ui/context-menu.tsx and frontend/components/ui/menubar.tsx | frontend/components/ui/context-menu.tsx:28
+    : verdict: 'false'
+      why: shadcn/ui vendored primitives, generated by its CLI.
+    ? code_quality | Duplicated block between frontend/components/ui/use-mobile.tsx and frontend/hooks/use-mobile.tsx | frontend/components/ui/use-mobile.tsx:3
+    : verdict: 'false'
+      why: shadcn/ui vendored primitives, generated by its CLI.
+    genai | Agent loop has no iteration limit | repository:
+      verdict: 'false'
+      why: LangGraph applies a default recursion_limit of 25.
+- name: llama-rags
+  url: https://github.com/run-llama/rags
+  commit: 4bec27023950c078fe0d559e1720d757d0024c93
+  findings:
+    architecture | No caching strategy | repository:
+      verdict: 'true'
+      why: No response or data cache is used (ParamCache in rags caches builder settings, not results).
+    ? code_quality | Duplicated block between core/agent_builder/base.py and core/agent_builder/multimodal.py | core/agent_builder/base.py:77
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    code_quality | Duplicated block between core/utils.py and core/agent_builder/multimodal.py | core/utils.py:389:
+      verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    devops | Service is not containerised | repository:
+      verdict: 'true'
+      why: No Dockerfile in the repository.
+    genai | Dense-only retrieval | repository:
+      verdict: 'true'
+      why: Retrieval is vector-only; there is no BM25 or hybrid stage.
+    genai | No LLM evaluation / regression suite | repository:
+      verdict: 'true'
+      why: No evaluation set, metrics or eval tooling in the AI code.
+    genai | RAG pipeline has no evaluation | repository:
+      verdict: 'true'
+      why: No evaluation set, metrics or eval tooling in the AI code.
+    security | No automated dependency vulnerability scanning | repository:
+      verdict: 'true'
+      why: No Dependabot, Renovate, pip-audit, npm audit, trivy or similar is configured.
+    ? code_quality | Duplicated block between core/agent_builder/base.py and core/agent_builder/multimodal.py | core/agent_builder/base.py:67
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between core/agent_builder/loader.py and core/agent_builder/loader.py | core/agent_builder/loader.py:62
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    code_quality | Duplicated block between core/utils.py and core/agent_builder/multimodal.py | core/utils.py:358:
+      verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    documentation | README is missing usage | README.md:1:
+      verdict: 'false'
+      why: Section exists (heading, quick start, install command or example); old parser read code-block comments as headings.
+- name: gin-examples
+  url: https://github.com/gin-gonic/examples
+  commit: 5d3f65bee2bb00548a0f9f3b06bc0384fc6d3d0a
+  findings:
+    ? code_quality | Duplicated block between graceful-shutdown/graceful-shutdown/notify-with-context/server.go and graceful-shutdown/graceful-shutdown/notify-without-context/server.go | graceful-shutdown/graceful-shutdown/notify-with-context/server.go:24
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    code_quality | Duplicated block between http-pusher/main.go and http2/main.go | http-pusher/main.go:15:
+      verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between multiple-service/main.go and multiple-service/main.go | multiple-service/main.go:15
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    ? code_quality | Duplicated block between upload-file/multiple/main.go and upload-file/single/main.go | upload-file/multiple/main.go:10
+    : verdict: 'true'
+      why: The cited statements are copied logic, not imports, comments or docstrings.
+    devops | Service is not containerised | repository:
+      verdict: 'true'
+      why: No Dockerfile in the repository.
+    documentation | README is missing installation, configuration | README.md:1:
+      verdict: 'true'
+      why: The README has no such section and no equivalent command or example.
+    security | CORS allows any origin | cors-middleware/main.go:25:
+      verdict: 'true'
+      why: 'The handler sets Access-Control-Allow-Origin: * (in an example program).'
+    ? code_quality | Duplicated block between graceful-shutdown/close/server.go and graceful-shutdown/graceful-shutdown/notify-without-context/server.go | graceful-shutdown/close/server.go:10
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    ? code_quality | Duplicated block between upload-file/multiple/main.go and upload-file/single/main.go | upload-file/multiple/main.go:1
+    : verdict: 'false'
+      why: Overlap is import/export lists, JSDoc, docstrings, overload stubs or a block anchored on such lines.
+    genai | Dense-only retrieval | repository:
+      verdict: 'false'
+      why: 'Not an AI project: the trait came from the word ''embed'' or an unused dependency.'
+    genai | No LLM evaluation / regression suite | repository:
+      verdict: 'false'
+      why: 'Not an AI project: the trait came from the word ''embed'' or an unused dependency.'
+    genai | RAG pipeline has no evaluation | repository:
+      verdict: 'false'
+      why: 'Not an AI project: the trait came from the word ''embed'' or an unused dependency.'
+    ? security | Discovered a potential authorization token provided in a curl command header, which could compromise the curl accessed resource. in basic/main.go | basic/main.go:44
+    : verdict: 'false'
+      why: Sample base64('foo:bar') inside a block comment.
+    testing | Tests are not run in CI | repository:
+      verdict: 'false'
+      why: CI exists (.travis.yml / make test) and runs the tests.
