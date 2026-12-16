@@ -184,6 +184,11 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 .diagram { background: var(--panel-2); border-radius: 8px; padding: 1rem; overflow: auto; }
 .diagram svg { max-width: 100%; height: auto; }
 
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; gap: .6rem; padding: .7rem 1rem; }
+  .session { flex-wrap: wrap; gap: .5rem; } .session #user-name { display: none; }
+  .progress-meta { justify-items: start; }
+}
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; } .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
   .grid2 { grid-template-columns: 1fr; } .cat { grid-template-columns: 1fr 52px; } .cat .bar, .cat .w { display: none; }
