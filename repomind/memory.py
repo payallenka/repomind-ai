@@ -56,6 +56,7 @@ class Case:
     source: str = "seed"         # seed | user
     created_at: float = 0.0
     created_by: str = ""
+    repo_url: str = ""           # where the code can be seen, pinned to the audited commit when known
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -211,14 +212,22 @@ def _downgrade(f: Finding, reason: str, case_ids: list[str]) -> None:
         f.status = Status.potential
 
 
+def repo_link(url: str, commit: str = "") -> str:
+    """A browsable link to the repository, pinned to the commit; empty for local paths."""
+    if not url.startswith(("https://", "http://")):
+        return ""
+    url = url.removesuffix(".git").rstrip("/")
+    return f"{url}/tree/{commit}" if commit else url
+
+
 def case_from_finding(finding: dict[str, Any], verdict: str, reason: str, repo: str, user: str = "", now: float = 0.0,
-                      source: str = "user") -> Case:
+                      source: str = "user", repo_url: str = "") -> Case:
     """A case from a finding as it appears in a report (evidence snippets already masked)."""
     ev = (finding.get("evidence") or [{}])[0]
     snippet = ev.get("snippet") or ""
     return Case(agent=finding["agent"], parameter=finding["parameter"], title=finding["title"], file=ev.get("file") or "",
                 anchor=snippet.splitlines()[0] if snippet else "", code=snippet, verdict=verdict, reason=reason.strip(),
-                repo=repo, source=source, created_at=now, created_by=user)
+                repo=repo, source=source, created_at=now, created_by=user, repo_url=repo_url)
 
 
 def to_json(cases: list[Case]) -> str:

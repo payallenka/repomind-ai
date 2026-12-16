@@ -251,6 +251,7 @@ def test_the_knowledge_page_shows_what_the_reviewers_work_from(client):
     k = client.get("/api/v1/knowledge", headers=h).json()
     assert {"model", "instructions", "safeguards", "agents", "rubric", "memory"} <= set(k)
     assert len(k["agents"]) == 12 and all(a["about"] for a in k["agents"])
+    assert all(c["repo_url"] for c in k["memory"]["shared"])
     assert len(k["memory"]["shared"]) > 100 and k["memory"]["workspace"] == [] and k["memory"]["can_teach"]
     assert abs(sum(c["weight"] for c in k["rubric"]["categories"]) - 100) < 1e-6
     org = client.get("/api/v1/me", headers=other).json()["orgs"][0]["id"]

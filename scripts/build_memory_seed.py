@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from realworld import checkout, key  # noqa: E402
 
-from repomind.memory import SEED_PATH, Case, case_from_finding, to_json  # noqa: E402
+from repomind.memory import SEED_PATH, Case, case_from_finding, repo_link, to_json  # noqa: E402
 from repomind.secret_scan import Masker, _values_to_mask  # noqa: E402
 
 CONTEXT = 6
@@ -57,7 +57,8 @@ def main(dumps: list[Path]) -> int:
             if f is None:
                 print(f"skipped (not in any dump): {repo['name']}: {k}")
                 continue
-            case = case_from_finding(f, str(label["verdict"]), label.get("why", ""), repo["name"], source="seed")
+            case = case_from_finding(f, str(label["verdict"]), label.get("why", ""), repo["name"], source="seed",
+                                     repo_url=repo_link(repo["url"], repo["commit"]))
             ev = (f.get("evidence") or [{}])[0]
             case.code = context(clone, ev.get("file") or "", ev.get("line_start"), case.code)
             cases[case.id] = case

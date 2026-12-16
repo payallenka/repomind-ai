@@ -36,7 +36,7 @@ from .agents import ALL_AGENTS
 from .config import settings
 from .ingestion import IngestionError, validate_source
 from .llm import SYSTEM as LLM_SYSTEM
-from .memory import Case, CaseMemory, case_from_finding, load_seed
+from .memory import Case, CaseMemory, case_from_finding, load_seed, repo_link
 from .orchestrator import run_audit
 from .ratelimit import SlidingWindow, client_network
 from .rubric import load_rubric
@@ -320,15 +320,16 @@ def give_verdict(audit_id: str, finding_id: str, body: VerdictIn, user: User) ->
     finding = next((f for f in audit["report"]["findings"] if f["id"] == finding_id), None)
     if finding is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
-    case = case_from_finding(finding, body.verdict, body.reason, audit["report"]["repository"]["name"],
-                             user=user["id"], now=time.time())
+    repo = audit["report"]["repository"]
+    case = case_from_finding(finding, body.verdict, body.reason, repo["name"], user=user["id"], now=time.time(),
+                             repo_url=repo_link(repo.get("url") or "", repo.get("commit") or ""))
     store.save_case(audit["org_id"], case, audit_id, finding_id)
     return {"case_id": case.id, "verdict": case.verdict}
 
 
 def _case_view(c: Case, user_id: str | None = None) -> dict:
     return {"id": c.id, "verdict": c.verdict, "reason": c.reason, "agent": c.agent, "parameter": c.parameter, "title": c.title,
-            "file": c.file, "code": c.code, "repo": c.repo, "source": c.source, "created_at": c.created_at,
+            "file": c.file, "code": c.code, "repo": c.repo, "repo_url": c.repo_url, "source": c.source, "created_at": c.created_at,
             "mine": user_id is not None and c.created_by == user_id}
 
 

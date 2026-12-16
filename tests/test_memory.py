@@ -141,3 +141,11 @@ def test_the_shared_seed_loads_and_has_both_verdicts():
     assert {c.verdict for c in seed} == {"true", "false"}
     assert len({c.id for c in seed}) == len(seed)
     assert all(c.reason for c in seed)
+
+
+def test_cases_link_to_the_code_at_the_audited_commit():
+    from repomind.memory import repo_link
+    assert repo_link("https://github.com/o/r.git", "abc123") == "https://github.com/o/r/tree/abc123"
+    assert repo_link("https://github.com/o/r/") == "https://github.com/o/r"
+    assert repo_link("/home/me/project", "abc123") == ""          # local checkouts have nothing to link to
+    assert all(c.repo_url.startswith("https://github.com/") and "/tree/" in c.repo_url for c in load_seed())
