@@ -1,0 +1,15 @@
+# Only the app and its package metadata are uploaded to Vercel.
+.env
+.env.*
+.venv
+data
+tests
+docs
+evals
+scripts
+.github
+Dockerfile
+docker-compose.yml
+uv.lock
+*.egg-info
+**/__pycache__
