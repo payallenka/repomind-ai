@@ -15,9 +15,11 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterator
+
+from .memory import Case
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -39,6 +41,12 @@ CREATE TABLE IF NOT EXISTS audits (
     status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed')),
     progress TEXT NOT NULL DEFAULT '[]', report TEXT, error TEXT,
     overall REAL, grade TEXT, created_at REAL NOT NULL, finished_at REAL);
+CREATE TABLE IF NOT EXISTS cases (
+    org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL, id TEXT NOT NULL,
+    audit_id TEXT, finding_id TEXT, data TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('true', 'false')),
+    created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at REAL NOT NULL,
+    PRIMARY KEY (org_id, fingerprint));
+CREATE INDEX IF NOT EXISTS idx_cases_audit ON cases(audit_id);
 CREATE INDEX IF NOT EXISTS idx_audits_org_created ON audits(org_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_memberships_org ON memberships(org_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -263,3 +271,34 @@ class Store:
         out["progress"] = json.loads(out["progress"])
         out["report"] = json.loads(out["report"]) if out["report"] else None
         return out
+
+    # ---- memory: verdicts people gave on findings --------------------------
+    def save_case(self, org_id: str, case: Case, audit_id: str, finding_id: str) -> None:
+        """One verdict per finding and workspace; a new verdict replaces the old one."""
+        with self.conn() as c:
+            c.execute("INSERT INTO cases (org_id, fingerprint, id, audit_id, finding_id, data, verdict, created_by, created_at) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, fingerprint) DO UPDATE SET id = excluded.id, "
+                      "audit_id = excluded.audit_id, finding_id = excluded.finding_id, data = excluded.data, "
+                      "verdict = excluded.verdict, created_by = excluded.created_by, created_at = excluded.created_at",
+                      (org_id, case.fingerprint, case.id, audit_id, finding_id, json.dumps(asdict(case)), case.verdict,
+                       case.created_by, case.created_at))
+
+    def cases(self, org_id: str) -> list[Case]:
+        with self.conn() as c:
+            rows = c.execute("SELECT data FROM cases WHERE org_id = ? ORDER BY created_at", (org_id,)).fetchall()
+        return [Case(**json.loads(r["data"])) for r in rows]
+
+    def case_owner(self, org_id: str, case_id: str) -> str | None:
+        with self.conn() as c:
+            row = c.execute("SELECT created_by FROM cases WHERE org_id = ? AND id = ?", (org_id, case_id)).fetchone()
+        return row["created_by"] if row else None
+
+    def delete_case(self, org_id: str, case_id: str) -> bool:
+        with self.conn() as c:
+            return c.execute("DELETE FROM cases WHERE org_id = ? AND id = ?", (org_id, case_id)).rowcount > 0
+
+    def verdicts_for_audit(self, audit_id: str) -> dict[str, dict[str, str]]:
+        """{finding id: {verdict, case id}} for findings people judged in this audit's report."""
+        with self.conn() as c:
+            rows = c.execute("SELECT finding_id, verdict, id FROM cases WHERE audit_id = ?", (audit_id,)).fetchall()
+        return {r["finding_id"]: {"verdict": r["verdict"], "case_id": r["id"]} for r in rows}

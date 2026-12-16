@@ -211,3 +211,36 @@ def test_homepage_lists_the_rubric_as_it_is(client):
     for category in client.get("/api/v1/rubric").json()["categories"]:
         row = next((line for line in page.splitlines() if f'<th scope="row">{category["name"]}</th>' in line), "")
         assert f'{category["weight"]:g}%' in row, category["name"]
+
+
+def run_and_wait(client, h):
+    aid = client.post("/api/v1/audits", json={"repo_url": str(FIXTURE)}, headers=h).json()["id"]
+    for _ in range(240):
+        audit = client.get(f"/api/v1/audits/{aid}", headers=h).json()
+        if audit["status"] in ("completed", "failed"):
+            return audit
+        time.sleep(0.25)
+    raise AssertionError("audit did not finish")
+
+
+def test_a_verdict_is_remembered_by_the_next_audit_in_the_same_workspace(client):
+    h, other = register(client, "teacher@example.com"), register(client, "stranger@example.com")
+    first = run_and_wait(client, h)
+    target = next(f for f in first["report"]["findings"]
+                  if f["status"] != "refuted" and f["severity"] in ("high", "medium") and f["evidence"] and f["evidence"][0]["line_start"])
+    url = f"/api/v1/audits/{first['id']}/findings/{target['id']}/verdict"
+    assert client.post(url, json={"verdict": "false", "reason": "ok"}, headers=h).status_code == 422          # reason too short
+    assert client.post(url, json={"verdict": "false", "reason": "intentional in this demo"}, headers=other).status_code == 404
+    assert client.post(url, json={"verdict": "false", "reason": "intentional in this demo"}, headers=h).status_code == 201
+    assert client.get(f"/api/v1/audits/{first['id']}", headers=h).json()["verdicts"][target["id"]]["verdict"] == "false"
+
+    again = next(f for f in run_and_wait(client, h)["report"]["findings"] if f["id"] == target["id"])
+    assert again["severity"] == "info" and again["memory"]["original_severity"] == target["severity"]
+    elsewhere = next(f for f in run_and_wait(client, other)["report"]["findings"] if f["id"] == target["id"])
+    assert elsewhere["severity"] == target["severity"] and not elsewhere["memory"]      # other workspaces are unaffected
+
+    org = client.get("/api/v1/me", headers=h).json()["orgs"][0]["id"]
+    cases = client.get("/api/v1/memory", headers=h).json()
+    assert cases["shared"] > 0 and len(cases["cases"]) == 1
+    assert client.delete(f"/api/v1/memory/{cases['cases'][0]['id']}?org_id={org}", headers=h).status_code == 204
+    assert client.get("/api/v1/memory", headers=h).json()["cases"] == []

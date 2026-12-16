@@ -33,6 +33,7 @@ from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_valida
 from . import __version__
 from .config import settings
 from .ingestion import IngestionError, validate_source
+from .memory import CaseMemory, case_from_finding, load_seed
 from .orchestrator import run_audit
 from .ratelimit import SlidingWindow, client_network
 from .rubric import load_rubric
@@ -243,11 +244,15 @@ def rubric() -> dict:
     return load_rubric(settings.rubric_path).model_dump()
 
 
-def _execute(audit_id: str, source: str) -> None:
+SEED_CASES = load_seed()
+
+
+def _execute(audit_id: str, source: str, org_id: str) -> None:
     def progress(stage: str, state: str, detail: str) -> None:
         store.append_progress(audit_id, {"t": time.time(), "stage": stage, "state": state, "detail": detail})
     try:
-        report = run_audit(source, settings, progress, workdir=settings.workspace_dir / audit_id)
+        memory = CaseMemory(SEED_CASES + store.cases(org_id))      # shared cases, then this workspace's own verdicts
+        report = run_audit(source, settings, progress, workdir=settings.workspace_dir / audit_id, memory=memory)
         store.finish_audit(audit_id, report, None)
     except IngestionError as exc:
         store.finish_audit(audit_id, None, f"Could not ingest repository: {exc}")
@@ -274,7 +279,7 @@ def start_audit(body: AuditIn, user: User, request: Request) -> dict:
         raise too_many(str(exc), exc.retry_after) from exc
     if address:
         address_audits.record(address)
-    executor.submit(_execute, audit_id, body.repo_url)
+    executor.submit(_execute, audit_id, body.repo_url, org_id)
     return {"id": audit_id, "status": "queued"}
 
 
@@ -289,7 +294,57 @@ def get_audit(audit_id: str, user: User) -> dict:
     audit = store.get_audit(audit_id, [o["id"] for o in user["orgs"]])
     if audit is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found")
+    audit["verdicts"] = store.verdicts_for_audit(audit_id)
     return audit
+
+
+# ---- memory: people's verdicts on findings ------------------------------------
+class VerdictIn(BaseModel):
+    verdict: Literal["true", "false"]          # true: a real issue; false: a false alarm
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500)]
+
+
+@app.post("/api/v1/audits/{audit_id}/findings/{finding_id}/verdict", status_code=status.HTTP_201_CREATED)
+def give_verdict(audit_id: str, finding_id: str, body: VerdictIn, user: User) -> dict:
+    """Record whether a finding is a real issue. Later audits in this workspace recall it."""
+    if is_guest(user):
+        # The guest workspace is shared by everyone; one visitor must not teach it for all the others.
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Create a free account to teach RepoMind; the guest workspace is shared")
+    audit = store.get_audit(audit_id, [o["id"] for o in user["orgs"]])
+    if audit is None or not audit["report"]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audit not found")
+    require_role(user, audit["org_id"], {"owner", "admin", "member"})
+    finding = next((f for f in audit["report"]["findings"] if f["id"] == finding_id), None)
+    if finding is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
+    case = case_from_finding(finding, body.verdict, body.reason, audit["report"]["repository"]["name"],
+                             user=user["id"], now=time.time())
+    store.save_case(audit["org_id"], case, audit_id, finding_id)
+    return {"case_id": case.id, "verdict": case.verdict}
+
+
+@app.get("/api/v1/memory")
+def list_memory(user: User, org_id: str | None = None) -> dict:
+    org_id = org_id or (user["orgs"][0]["id"] if user["orgs"] else None)
+    if org_id is None:
+        return {"shared": len(SEED_CASES), "cases": []}
+    require_role(user, org_id, {"owner", "admin", "member"})
+    return {"shared": len(SEED_CASES), "cases": [
+        {"id": c.id, "verdict": c.verdict, "reason": c.reason, "title": c.title, "file": c.file, "repo": c.repo,
+         "created_at": c.created_at, "mine": c.created_by == user["id"]} for c in reversed(store.cases(org_id))]}
+
+
+@app.delete("/api/v1/memory/{case_id}", status_code=status.HTTP_204_NO_CONTENT)
+def forget(case_id: str, user: User, org_id: str) -> None:
+    """Owners and admins can remove any verdict in their workspace; members only their own."""
+    require_role(user, org_id, {"owner", "admin", "member"})
+    owner = store.case_owner(org_id, case_id)
+    if owner is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
+    role = next(o["role"] for o in user["orgs"] if o["id"] == org_id)
+    if owner != user["id"] and role not in {"owner", "admin"}:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the author or an admin can remove this verdict")
+    store.delete_case(org_id, case_id)
 
 
 @app.middleware("http")

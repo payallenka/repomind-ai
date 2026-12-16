@@ -89,3 +89,11 @@ def test_turning_guests_off_ends_their_sessions_and_on_restores_audits(start):
     assert register(client, creds["email"]).status_code == 409
     client = start(REPOMIND_GUEST="1")
     assert len(client.get("/api/v1/audits", headers=sign_in(client, creds)).json()) == 1
+
+
+def test_guests_cannot_teach_the_shared_memory(start):
+    client = start(REPOMIND_GUEST="1")
+    token = client.post("/api/v1/auth/login", json={"email": "guest@example.com", "password": "explore-repomind"}).json()["token"]
+    r = client.post("/api/v1/audits/x/findings/y/verdict", json={"verdict": "false", "reason": "not a real issue"},
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 403
