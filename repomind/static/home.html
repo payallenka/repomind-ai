@@ -14,7 +14,7 @@
     <a class="brand" href="/"><span class="logo">◆</span> RepoMind <span class="muted">AI</span></a>
     <nav aria-label="Main">
       <a class="wide" href="#how">How it works</a>
-      <a class="wide" href="#use">Ways to use it</a>
+      <a class="wide" href="#use">How to use it</a>
       <a class="wide" href="https://github.com/payallenka/repomind-ai">GitHub</a>
       <a class="button" href="/app" data-account>Sign in</a>
     </nav>
@@ -88,60 +88,15 @@
     </section>
 
     <section id="use" class="band">
-      <h2>Ways to use it</h2>
+      <h2>How to use it</h2>
       <div class="way">
-        <div><h3>In the browser</h3><p>The quickest way to try it. No installation needed.</p></div>
+        <div><h3>In the browser</h3><p>No installation needed.</p></div>
         <ol>
           <li><a href="/app#register">Create an account</a><span class="guest-link hidden">, or <a href="/app#guest">continue as a guest</a></span>.</li>
           <li>Paste the URL of a public GitHub repository and choose <b>Run audit</b>.</li>
           <li>Follow the progress, then start with <b>Highest-impact fixes</b> in the report.</li>
+          <li>If a finding is wrong, mark it <b>False alarm</b> and say why. Later audits in your workspace remember it.</li>
         </ol>
-      </div>
-      <div class="way">
-        <div><h3>On the command line</h3><p>Audit a GitHub URL or a folder on your machine, including private code. Needs Python 3.11 or later, and git.</p></div>
-        <pre tabindex="0"><code>pip install git+https://github.com/payallenka/repomind-ai
-
-repomind audit https://github.com/owner/repo
-repomind audit ./my-project --local --out report.json</code></pre>
-      </div>
-      <div class="way">
-        <div><h3>In GitHub Actions</h3><p>Check every push. The job fails when the score drops below the number you choose.</p></div>
-        <pre tabindex="0"><code># .github/workflows/audit.yml
-name: audit
-on: [push, pull_request]
-jobs:
-  repomind:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: pip install git+https://github.com/payallenka/repomind-ai
-      - run: repomind audit . --local --fail-under 70</code></pre>
-      </div>
-      <div class="way">
-        <div><h3>From your own tools</h3><p>Start audits and read reports over HTTP. See the <a href="/api/docs">API reference</a> for every endpoint.</p></div>
-        <pre tabindex="0"><code># 1. Sign in. The reply contains your token.
-curl <span data-origin>http://localhost:8000</span>/api/v1/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email": "you@company.com", "password": "..."}'
-
-# 2. Start an audit. The reply contains its id.
-curl <span data-origin>http://localhost:8000</span>/api/v1/audits \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"repo_url": "https://github.com/owner/repo"}'
-
-# 3. Read the status, and the report once it is done.
-curl <span data-origin>http://localhost:8000</span>/api/v1/audits/$AUDIT_ID \
-  -H "Authorization: Bearer $TOKEN"</code></pre>
-      </div>
-      <div class="way">
-        <div><h3>On your own server</h3><p>Run the whole app with Docker. For AI review, put <code>REPOMIND_LLM=1</code> and <code>GROQ_API_KEY</code> in a <code>.env</code> file. Groq has a free tier.</p></div>
-        <pre tabindex="0"><code>git clone https://github.com/payallenka/repomind-ai
-cd repomind-ai
-docker compose up --build</code></pre>
       </div>
     </section>
 
@@ -160,7 +115,6 @@ docker compose up --build</code></pre>
   <footer class="foot">
     <span>RepoMind AI</span>
     <a href="https://github.com/payallenka/repomind-ai">Source on GitHub</a>
-    <a href="/api/docs">API reference</a>
   </footer>
   <script type="module" src="/static/home.js"></script>
 </body>
