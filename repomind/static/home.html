@@ -44,7 +44,7 @@
           <div class="sample-file"><span>app/db.py</span><span>line 7</span></div>
           <pre class="sample-code" tabindex="0" aria-label="Excerpt of app/db.py"><code><span data-n="4">def get_user(user_id):</span><span data-n="5">    conn = sqlite3.connect("app.db")</span><span data-n="6">    cur = conn.cursor()</span><span data-n="7" class="hit">    cur.execute(f"SELECT * FROM users WHERE id = {user_id}")</span><span data-n="8">    return cur.fetchone()</span></code></pre>
           <figcaption>
-            <div class="sample-tags"><span class="sev high">high</span><span class="status verified">verified</span><span>Security agent, 95% confidence</span></div>
+            <div class="sample-tags"><span class="sev high">high</span><span class="status verified">evidence found</span><span>Security agent, 95% confidence</span></div>
             <strong>SQL built from string interpolation</strong>
             <p>Use parameterised queries (placeholders + parameters) or the ORM's query builder.</p>
             <small>A finding from the audit of a sample app</small>
@@ -150,7 +150,7 @@ docker compose up --build</code></pre>
       <dl class="notes-list">
         <dt>Treat the score as a guide</dt><dd>It points you to areas worth reading. It is still being calibrated, so don't use it to rank people or projects.</dd>
         <dt>Very small repositories are not scored</dt><dd>Below 50 lines of code, finding no problems proves little, so you get the findings without a score.</dd>
-        <dt>Check “potential” findings yourself</dt><dd>“Verified” means a tool or a check confirmed the evidence. “Potential” means the code exists but the problem is a judgement.</dd>
+        <dt>Check “potential” findings yourself</dt><dd>“Evidence found” means a tool or a check found the cited code. “Potential” means the code exists but the problem is a judgement.</dd>
         <dt>Python gets the deepest review</dt><dd>JavaScript and TypeScript get lighter, pattern-based checks.</dd>
         <dt>AI review sends code to a provider</dt><dd>When it is on, excerpts go to the configured AI provider. Secrets that RepoMind recognises are masked first.</dd>
       </dl>

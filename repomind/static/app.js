@@ -20,6 +20,9 @@ const STAGES = [
 const seconds = (s) => (s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s`);
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 const STATUSES = ["verified", "potential", "unverified", "refuted"];
+// "verified" means a tool or check found the cited evidence in the code, not that a person confirmed the problem.
+const STATUS_LABELS = { verified: "evidence found" };
+const statusLabel = (s) => STATUS_LABELS[s] || s;
 
 const signedOutState = () => ({ token: null, me: null, audits: [], selected: null, poll: null, tab: "overview", filters: {} });
 const state = { ...signedOutState(), token: localStorage.getItem("rm_token") };
@@ -219,7 +222,7 @@ function renderReport(audit) {
         <div class="kpis">
           <div class="kpi"><b>${r.repository.loc.toLocaleString()}</b><span>lines of code</span></div>
           <div class="kpi"><b>${r.finding_stats.total - r.finding_stats.by_status.refuted}</b><span>findings</span></div>
-          <div class="kpi"><b>${r.finding_stats.by_status.verified}</b><span>verified</span></div>
+          <div class="kpi"><b>${r.finding_stats.by_status.verified}</b><span>evidence found</span></div>
           <div class="kpi"><b>${Math.round(s.parameter_coverage * 100)}%</b><span>parameters assessed</span></div>
           <div class="kpi"><b>${r.duration_s}s</b><span>audit time</span></div>
           <div class="kpi"><b>${llmKpi(r.llm)}</b><span>LLM reviews done</span></div>
@@ -244,7 +247,7 @@ function renderReport(audit) {
 function overview(r, el) {
   el.innerHTML = `<div class="grid2">
     <div class="card"><h3>Highest-impact fixes</h3><ul class="plain">${r.top_fixes.map((f) => `
-      <li><span class="sev ${f.severity}">${f.severity}</span> <span class="status ${f.status}">${f.status}</span> <b>${esc(f.title)}</b>
+      <li><span class="sev ${f.severity}">${f.severity}</span> <span class="status ${f.status}">${statusLabel(f.status)}</span> <b>${esc(f.title)}</b>
       ${f.location ? `<div class="muted small"><code>${esc(f.location)}</code></div>` : ""}<div class="small">${esc(f.recommendation)}</div></li>`).join("") || "<li class='muted'>No actionable findings.</li>"}</ul></div>
     <div class="card"><h3>Strengths</h3><ul class="plain">${r.strengths.map((x) => `<li class="good"><b>${esc(x.parameter)}</b> <span class="muted small">${esc(x.category)} · ${x.score}</span><div class="small muted">${esc(x.rationale)}</div></li>`).join("") || "<li class='muted'>None above 85.</li>"}</ul></div>
   </div>
@@ -255,7 +258,7 @@ function findings(r, el) {
   const cats = Object.fromEntries(r.scores.categories.map((c) => [c.key, c.name]));
   const f = state.filters;
   const sel = (name, values, labels = {}) => `<select data-f="${name}"><option value="">All ${name}</option>${values.map((v) => `<option value="${esc(v)}" ${f[name] === v ? "selected" : ""}>${esc(labels[v] || v)}</option>`).join("")}</select>`;
-  el.innerHTML = `<div class="card"><div class="filters">${sel("category", Object.keys(cats), cats)}${sel("severity", SEVERITIES)}${sel("status", STATUSES)}
+  el.innerHTML = `<div class="card"><div class="filters">${sel("category", Object.keys(cats), cats)}${sel("severity", SEVERITIES)}${sel("status", STATUSES, STATUS_LABELS)}
     <span class="muted small" id="fcount"></span></div><div id="flist"></div></div>`;
   el.querySelectorAll("[data-f]").forEach((s) => s.addEventListener("change", () => { f[s.dataset.f] = s.value; findings(r, el); }));
   const list = r.findings.filter((x) => (!f.category || x.category === f.category) && (!f.severity || x.severity === f.severity) && (!f.status || x.status === f.status));
@@ -266,7 +269,7 @@ function findings(r, el) {
     const node = tpl.content.firstElementChild.cloneNode(true);
     node.classList.toggle("refuted", x.status === "refuted");
     $(".sev", node).textContent = x.severity; $(".sev", node).classList.add(x.severity);
-    $(".status", node).textContent = x.status; $(".status", node).classList.add(x.status);
+    $(".status", node).textContent = statusLabel(x.status); $(".status", node).classList.add(x.status);
     $(".ftitle", node).textContent = x.title;
     const ev0 = x.evidence[0];
     $(".floc", node).textContent = ev0 ? `${ev0.file}${ev0.line_start ? ":" + ev0.line_start : ""}` : "repository-wide";
