@@ -1,7 +1,8 @@
-"""SQLite persistence: users, organisations, memberships, sessions, audits.
+"""Persistence: users, organisations, memberships, sessions, audits, remembered verdicts.
 
-Every audit belongs to an organisation; every read is scoped by the caller's
-memberships so one tenant can never see another tenant's reports.
+SQLite by default (one file, no server). With a postgres:// URL the same queries run on Postgres, for hosts
+without a persistent disk such as Vercel with Neon. Every audit belongs to an organisation; every read is
+scoped by the caller's memberships so one tenant can never see another tenant's reports.
 """
 
 from __future__ import annotations
@@ -92,16 +93,45 @@ class LimitReached(Exception):
         self.retry_after = retry_after
 
 
+class _Postgres:
+    """The few calls Store makes on a connection, translated for psycopg: `?` placeholders become `%s`."""
+
+    def __init__(self, conn: Any):
+        self._c = conn
+
+    def execute(self, sql: str, params: tuple | list = ()) -> Any:
+        return self._c.execute(sql.replace("?", "%s"), params)
+
+
 class Store:
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = path
+    def __init__(self, path: Path, url: str = ""):
         self._lock = threading.Lock()
-        with self.conn() as c:
-            c.executescript(SCHEMA)
+        self.postgres = url.startswith(("postgres://", "postgresql://"))
+        if self.postgres:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+            # prepare_threshold=None: Neon's (and any PgBouncer's) transaction pooling cannot keep prepared
+            # statements between transactions. check: serverless pools drop idle connections.
+            self._pool = ConnectionPool(url, min_size=0, max_size=4, open=True, check=ConnectionPool.check_connection,
+                                        kwargs={"row_factory": dict_row, "prepare_threshold": None})
+            with self.conn() as c:
+                c.execute("SELECT pg_advisory_xact_lock(7243)")     # one instance creates the schema at a time
+                for statement in SCHEMA.replace(" REAL", " DOUBLE PRECISION").split(";"):
+                    if statement.strip():
+                        c.execute(statement)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.path = path
+            with self.conn() as c:
+                c.executescript(SCHEMA)
 
     @contextmanager
-    def conn(self) -> Iterator[sqlite3.Connection]:
+    def conn(self) -> Iterator[Any]:
+        """A connection in a transaction: committed when the block ends, rolled back if it raises."""
+        if self.postgres:
+            with self._pool.connection() as pg:
+                yield _Postgres(pg)
+            return
         c = sqlite3.connect(self.path, timeout=30)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA foreign_keys = ON")
@@ -193,7 +223,8 @@ class Store:
             c.execute("INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, 'Guest', ?, ?) "
                       "ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash",
                       (uuid.uuid4().hex, email, hash_password(password), now))
-            c.execute("INSERT OR IGNORE INTO orgs (id, name, created_at) VALUES (?, 'Guest workspace', ?)", (GUEST_ORG, now))
+            c.execute("INSERT INTO orgs (id, name, created_at) VALUES (?, 'Guest workspace', ?) ON CONFLICT (id) DO NOTHING",
+                      (GUEST_ORG, now))
             c.execute("DELETE FROM memberships WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
             c.execute("INSERT INTO memberships (user_id, org_id, role) SELECT id, ?, 'member' FROM users WHERE email = ?",
                       (GUEST_ORG, email))
@@ -211,10 +242,11 @@ class Store:
         aid, now = uuid.uuid4().hex, time.time()
         active = "status IN ('queued', 'running')"
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            # Serialise writers: SQLite takes its write lock now; Postgres takes a lock held until commit.
+            c.execute("SELECT pg_advisory_xact_lock(7244)" if self.postgres else "BEGIN IMMEDIATE")
 
             def count(where: str, *args: Any) -> int:
-                return c.execute(f"SELECT COUNT(*) FROM audits WHERE {where}", args).fetchone()[0]
+                return c.execute(f"SELECT COUNT(*) AS n FROM audits WHERE {where}", args).fetchone()["n"]
 
             if count("user_id = ? AND created_at > ?", user_id, now - 3600) >= limits.per_user_hour:
                 raise LimitReached(f"Limit of {limits.per_user_hour} audits per hour reached", retry_after=600)
@@ -242,6 +274,19 @@ class Store:
             else:
                 c.execute("UPDATE audits SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
                           (error, time.time(), audit_id))
+
+    def claim_audit(self, audit_id: str) -> bool:
+        """Mark a queued audit as running; False if another request already took it."""
+        with self.conn() as c:
+            return c.execute("UPDATE audits SET status = 'running' WHERE id = ? AND status = 'queued'",
+                             (audit_id,)).rowcount == 1
+
+    def fail_stale(self, older_than_s: float) -> None:
+        """Audits started longer ago than any run can last were cut off by the platform's time limit."""
+        with self.conn() as c:
+            c.execute("UPDATE audits SET status = 'failed', error = 'stopped by the time limit; try a smaller repository', "
+                      "finished_at = ? WHERE status IN ('queued', 'running') AND created_at < ?",
+                      (time.time(), time.time() - older_than_s))
 
     def fail_interrupted(self) -> None:
         """Audits left running by a previous process can never finish."""
