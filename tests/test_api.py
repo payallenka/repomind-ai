@@ -244,3 +244,14 @@ def test_a_verdict_is_remembered_by_the_next_audit_in_the_same_workspace(client)
     assert cases["shared"] > 0 and len(cases["cases"]) == 1
     assert client.delete(f"/api/v1/memory/{cases['cases'][0]['id']}?org_id={org}", headers=h).status_code == 204
     assert client.get("/api/v1/memory", headers=h).json()["cases"] == []
+
+
+def test_the_knowledge_page_shows_what_the_reviewers_work_from(client):
+    h, other = register(client, "reader@example.com"), register(client, "outsider@example.com")
+    k = client.get("/api/v1/knowledge", headers=h).json()
+    assert {"model", "instructions", "safeguards", "agents", "rubric", "memory"} <= set(k)
+    assert len(k["agents"]) == 12 and all(a["about"] for a in k["agents"])
+    assert len(k["memory"]["shared"]) > 100 and k["memory"]["workspace"] == [] and k["memory"]["can_teach"]
+    assert abs(sum(c["weight"] for c in k["rubric"]["categories"]) - 100) < 1e-6
+    org = client.get("/api/v1/me", headers=other).json()["orgs"][0]["id"]
+    assert client.get(f"/api/v1/knowledge?org_id={org}", headers=h).status_code == 404     # not your workspace

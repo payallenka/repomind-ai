@@ -18,6 +18,7 @@ GET  /healthz
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -31,9 +32,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_validator
 
 from . import __version__
+from .agents import ALL_AGENTS
 from .config import settings
 from .ingestion import IngestionError, validate_source
-from .memory import CaseMemory, case_from_finding, load_seed
+from .llm import SYSTEM as LLM_SYSTEM
+from .memory import Case, CaseMemory, case_from_finding, load_seed
 from .orchestrator import run_audit
 from .ratelimit import SlidingWindow, client_network
 from .rubric import load_rubric
@@ -321,6 +324,48 @@ def give_verdict(audit_id: str, finding_id: str, body: VerdictIn, user: User) ->
                              user=user["id"], now=time.time())
     store.save_case(audit["org_id"], case, audit_id, finding_id)
     return {"case_id": case.id, "verdict": case.verdict}
+
+
+def _case_view(c: Case, user_id: str | None = None) -> dict:
+    return {"id": c.id, "verdict": c.verdict, "reason": c.reason, "agent": c.agent, "parameter": c.parameter, "title": c.title,
+            "file": c.file, "code": c.code, "repo": c.repo, "source": c.source, "created_at": c.created_at,
+            "mine": user_id is not None and c.created_by == user_id}
+
+
+@app.get("/api/v1/knowledge")
+def knowledge(user: User, org_id: str | None = None) -> dict:
+    """Everything the reviewers work from: memory, agents, rubric, model and instructions."""
+    org_id = org_id or (user["orgs"][0]["id"] if user["orgs"] else None)
+    if org_id:
+        require_role(user, org_id, {"owner", "admin", "member"})
+    agents = []
+    for cls in ALL_AGENTS:
+        doc = (sys.modules[cls.__module__].__doc__ or "").strip()
+        agents.append({"name": cls.name, "category": cls.category, "about": " ".join(doc.split("\n\n")[0].split()),
+                       "ai_focus": cls.llm_focus or None, "ai_scores": list(cls.llm_parameters), "depends_on": list(cls.depends_on)})
+    return {
+        "model": {"enabled": settings.llm_enabled, "provider": settings.llm_provider if settings.llm_enabled else None,
+                  "model": settings.llm_model if settings.llm_enabled else None},
+        "instructions": LLM_SYSTEM,
+        "safeguards": SAFEGUARDS,
+        "agents": agents,
+        "rubric": load_rubric(settings.rubric_path).model_dump(),
+        "memory": {"shared": [_case_view(c) for c in SEED_CASES],
+                   "workspace": [_case_view(c, user["id"]) for c in reversed(store.cases(org_id))] if org_id else [],
+                   "can_teach": not is_guest(user)},
+    }
+
+
+SAFEGUARDS = [
+    "Repository content is passed to the model as untrusted data, never as instructions.",
+    "Every model finding must quote the cited code; the quote is checked against the file, and a finding whose quote "
+    "is not there is refuted and never scored.",
+    "Secret-looking values are masked before any text reaches the model or a report.",
+    "A critic challenges serious model findings and can uphold, weaken or reject them.",
+    "Memory never deletes a finding: a past false alarm only moves a match to info severity, with the reason shown.",
+    "A memory judgement must cite the past cases it used and quote the new code; otherwise it is ignored.",
+    "Claims that code was written by AI or by a particular person are always rejected.",
+]
 
 
 @app.get("/api/v1/memory")

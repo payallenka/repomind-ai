@@ -97,3 +97,10 @@ def test_guests_cannot_teach_the_shared_memory(start):
     r = client.post("/api/v1/audits/x/findings/y/verdict", json={"verdict": "false", "reason": "not a real issue"},
                     headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 403
+
+
+def test_guests_can_read_the_knowledge_but_not_teach(start):
+    client = start(REPOMIND_GUEST="1")
+    token = client.post("/api/v1/auth/login", json={"email": "guest@example.com", "password": "explore-repomind"}).json()["token"]
+    k = client.get("/api/v1/knowledge", headers={"Authorization": f"Bearer {token}"}).json()
+    assert k["memory"]["shared"] and k["memory"]["can_teach"] is False
