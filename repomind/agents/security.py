@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-from ..external import run_tool, tool
+from ..external import bandit_command, run_tool
 from ..models import AgentResult, Kind, Severity
 from ..secret_scan import ENV_FILE, non_production
 from .base import Agent, AuditContext, call_name
@@ -62,7 +62,7 @@ class SecurityAgent(Agent):
 
         # ---- bandit ------------------------------------------------------
         bandit_by_param: dict[str, int] = {}
-        if idx.py_ast and tool("bandit"):
+        if idx.py_ast and bandit_command():
             tools_used.append("bandit")
             for issue in self._bandit(ctx):
                 param = BANDIT_MAP.get(issue["test_id"])
@@ -264,7 +264,7 @@ class SecurityAgent(Agent):
 
     # ---- tool wrappers ----------------------------------------------------
     def _bandit(self, ctx: AuditContext) -> list[dict]:
-        proc = run_tool([tool("bandit") or "bandit", "-r", str(ctx.repo.path), "-f", "json", "-q",
+        proc = run_tool([*(bandit_command() or ["bandit"]), "-r", str(ctx.repo.path), "-f", "json", "-q",
                      "-x", ",".join(str(ctx.repo.path / d) for d in ("tests", "test", ".venv", "venv", "node_modules"))], timeout=300)
         if proc is None or not proc.stdout.strip():
             return []

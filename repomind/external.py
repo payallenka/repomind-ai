@@ -17,6 +17,18 @@ def tool(name: str) -> str | None:
     return str(local) if local.exists() else None
 
 
+def bandit_command() -> list[str] | None:
+    """Bandit as a CLI, or as `python -m bandit` where console scripts are not on PATH (serverless runtimes)."""
+    found = tool("bandit")
+    if found:
+        return [found]
+    try:
+        import bandit  # noqa: F401
+    except ImportError:
+        return None
+    return [sys.executable, "-m", "bandit"]
+
+
 def run_tool(cmd: list[str], timeout: int = 300) -> subprocess.CompletedProcess | None:
     try:
         return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
