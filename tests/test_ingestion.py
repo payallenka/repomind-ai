@@ -60,3 +60,13 @@ def test_clone_timeout_is_explained(tmp_path, settings, monkeypatch):
     settings.clone_timeout_s = 90
     with pytest.raises(IngestionError, match="longer than 90 seconds"):
         clone("https://github.com/owner/huge", tmp_path / "w", settings)
+
+
+def test_a_private_or_missing_repository_gets_a_plain_answer(monkeypatch):
+    import subprocess
+
+    from repomind import ingestion
+    failed = subprocess.CompletedProcess([], 128, "", "remote: Repository not found.\nfatal: Authentication failed for 'https://github.com/a/b/'")
+    monkeypatch.setattr(ingestion.subprocess, "run", lambda *a, **k: failed)
+    with pytest.raises(ingestion.IngestionError, match="Repository not found.*private"):
+        ingestion._git(["clone", "https://github.com/a/b"])

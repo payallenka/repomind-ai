@@ -61,7 +61,12 @@ def _git(args: list[str], cwd: Path | None = None, timeout: int = 60) -> str:
         raise IngestionError(f"Reading the repository took longer than {timeout} seconds. "
                              "It may be too large, or GitHub may be slow; try again later.") from exc
     if proc.returncode != 0:
-        raise IngestionError(proc.stderr.strip()[-500:] or f"git {args[0]} failed")
+        err = proc.stderr.strip()
+        # GitHub answers the same way for a private repository and a missing one, so say both.
+        if "Repository not found" in err or "Authentication failed" in err or "could not read Username" in err:
+            raise IngestionError("Repository not found. Check the URL; if the repository is private, make it public "
+                                 "or audit a local copy with the command line.")
+        raise IngestionError(err[-500:] or f"git {args[0]} failed")
     return proc.stdout
 
 
