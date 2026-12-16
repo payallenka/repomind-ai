@@ -10,10 +10,10 @@ and prioritised fixes.
 Every finding carries its evidence (file, lines, exact source text) and a verification status. Nothing that fails
 verification can affect a score.
 
-[![Demo: a 2½-minute narrated walkthrough of RepoMind](docs/demo-poster.jpg)](docs/demo.mp4)
+https://github.com/user-attachments/assets/87ad7761-db37-4ac1-b049-3aa2bf2e8434
 
-**[▶ Watch the demo](docs/demo.mp4)** (2 min 40 s, with narration): the homepage, an audit report, a false alarm
-marked with its reason, and the Knowledge page.
+**Demo** (2 min 40 s, with narration): the homepage, an audit report, a false alarm marked with its reason, and the
+Knowledge page. If the player does not load, [download the video](docs/demo.mp4).
 
 ### What it does today
 
