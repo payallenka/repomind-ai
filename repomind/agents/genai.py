@@ -9,8 +9,12 @@ from __future__ import annotations
 import ast
 import re
 
+from ..classifier import SIGNALS, import_pattern
+from ..intelligence import SourceFile
 from ..models import AgentResult, Kind, Severity
 from .base import Agent, AuditContext, call_name
+
+AI_DEPS = SIGNALS["genai"][0] | SIGNALS["rag"][0] | SIGNALS["multi_agent"][0]
 
 PROVIDERS = {"openai": "OpenAI", "anthropic": "Anthropic", "google-generativeai": "Gemini", "google-genai": "Gemini",
              "cohere": "Cohere", "mistralai": "Mistral", "groq": "Groq", "ollama": "Ollama", "litellm": "LiteLLM",
@@ -35,14 +39,30 @@ class GenAIAgent(Agent):
     def analyse(self, ctx: AuditContext, res: AgentResult) -> None:
         t = ctx.traits
         idx, deps = ctx.idx, ctx.repo.all_dependencies
-        H = lambda rx: idx.has(rx, include_configs=True)  # noqa: E731
+        # Keyword checks read only the files that use an AI library: "retry", "cost" or "approval"
+        # elsewhere in a large repository says nothing about how its AI code behaves.
+        ai_files = _ai_files(ctx)
+        res.facts["ai_files"] = [f.path for f in ai_files[:40]]
+
+        def search(rx: str, limit: int = 50) -> list[tuple[str, int, str]]:
+            out: list[tuple[str, int, str]] = []
+            pattern = re.compile(rx)
+            for f in ai_files:
+                if pattern.search(f.text):
+                    out += [(f.path, i, line.strip()[:240]) for i, line in enumerate(f.lines, 1) if pattern.search(line)]
+                    if len(out) >= limit:
+                        break
+            return out[:limit]
+
+        def H(rx: str) -> bool:
+            return any(re.search(rx, f.text) for f in ai_files)
 
         if "rag" in t:
-            chunk = idx.text_search(r"chunk_size|chunk_overlap|TextSplitter|SentenceSplitter|split_text|chunk", include_configs=True, limit=5)
+            chunk = search(r"chunk_size|chunk_overlap|chunkSize|TextSplitter|SentenceSplitter|split_text|chunk", limit=5)
             semantic = H(r"SemanticChunker|SemanticSplitter|MarkdownHeader|RecursiveCharacterTextSplitter|by_title|structur")
             res.assess("rag_chunking", (85 if semantic else 65) if chunk else 30,
                        ("Structure/semantic-aware chunking" if semantic else "Fixed-size chunking") if chunk else "No explicit chunking strategy found.")
-            emb = idx.text_search(r"(text-embedding-[\w-]+|all-MiniLM[\w-]*|bge-[\w-]+|e5-[\w-]+|voyage-[\w-]+|nomic-embed[\w-]*|embed-[\w-]+-v\d|gte-[\w-]+)", limit=3)
+            emb = search(r"(text-embedding-[\w-]+|all-MiniLM[\w-]*|bge-[\w-]+|e5-[\w-]+|voyage-[\w-]+|nomic-embed[\w-]*|embed-[\w-]+-v\d|gte-[\w-]+)", limit=3)
             res.assess("rag_embeddings", 75 if emb else 50, f"Embedding model: {emb[0][2][:80] if emb else 'implicit library default'}.")
             index_cfg = H(r"hnsw|ivf|metric\s*=|distance\s*=|index_params|ef_construction|nlist|cosine|dot_product")
             res.assess("rag_vector_index", 80 if index_cfg else 55, "Index configuration explicit." if index_cfg else "Vector index uses library defaults.")
@@ -70,14 +90,13 @@ class GenAIAgent(Agent):
             parallel = H(r"asyncio\.gather|Send\(|parallel|ThreadPoolExecutor|Promise\.all")
             res.assess("agent_orchestration", 55 + (15 if frameworks else 0) + (15 if dynamic else 0) + (10 if parallel else 0),
                        f"Framework: {', '.join(frameworks) or 'custom'}; dynamic routing {'yes' if dynamic else 'no'}; parallel {'yes' if parallel else 'no'}.")
-            term = idx.text_search(r"recursion_limit|max_iter(ation)?s?|max_turns|max_steps|max_rounds|max_consecutive_auto_reply|stop_condition|termination", limit=3)
+            term = search(r"recursion_limit|recursionLimit|max_iter(ation)?s?|max_turns|max_steps|max_rounds|max_consecutive_auto_reply|stop_condition|termination", limit=3)
             if term:
                 res.assess("agent_termination", 88, "Loop limits configured.")
             elif H(AGENT_CODE):
-                res.assess("agent_termination", 30, "No iteration/recursion limits found.")
-                res.find("agent_termination", "Agent loop has no iteration limit", Severity.high,
-                         "Without a maximum number of steps, a confused agent can loop indefinitely and burn tokens.",
-                         "Set recursion_limit / max_iterations and a wall-clock budget per run.", kind=Kind.absence, confidence=0.7)
+                # LangGraph (recursion_limit 25), AgentExecutor (max_iterations 15), CrewAI (max_iter) and AutoGen all stop
+                # a runaway loop by default, so a missing explicit limit is a tuning gap, not an unbounded loop.
+                res.assess("agent_termination", 65, "No explicit limit; the agent framework's default step limit applies.")
             else:
                 res.assess("agent_termination", None, "An agent framework is declared as a dependency, but no agent code was found.")
             rec = H(r"retry|fallback|except .*Error|on_error|RetryPolicy|with_fallbacks|max_retries")
@@ -94,7 +113,8 @@ class GenAIAgent(Agent):
             res.facts["providers"] = providers
             structured = H(r"response_format|output_config|json_schema|with_structured_output|messages\.parse|instructor|"
                            r"PydanticOutputParser|output_parser|tool_choice|strict\s*[:=]\s*True|zodResponseFormat")
-            json_loads_llm = idx.text_search(r"json\.loads\(.*(content|text|response|completion)", include_configs=False, limit=5)
+            json_loads_llm = [hit for hit in search(r"json\.loads\(.*(content|text|response|completion)", limit=5)
+                              if not re.search(r"read_text\(|\.read\(\)", hit[2])]
             res.assess("structured_outputs", 88 if structured else (45 if json_loads_llm else 55),
                        "Schema-constrained outputs." if structured else ("Model output parsed with json.loads without a schema." if json_loads_llm else "Free-text outputs."))
             for f, ln, _ in ([] if structured else json_loads_llm[:2]):
@@ -102,10 +122,10 @@ class GenAIAgent(Agent):
                          "Free-form model text can be invalid JSON or miss fields, causing runtime errors.",
                          "Use the provider's structured output / JSON schema mode and validate with Pydantic or Zod.",
                          [ctx.ev(f, ln)], confidence=0.8)
-            models = sorted({m.group(0) for _, _, line in idx.text_search(r"(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|o\d-[\w-]+|llama[\w.-]*|mistral-[\w.-]+)", limit=60)
+            models = sorted({m.group(0) for _, _, line in search(r"(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|o\d-[\w-]+|llama[\w.-]*|mistral-[\w.-]+)", limit=60)
                              for m in re.finditer(r"(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|o\d-[\w-]+|llama[\w.-]*|mistral-[\w.-]+)", line)})
             res.facts["models"] = models[:12]
-            hardcoded = idx.text_search(r"model\s*=\s*['\"](gpt|claude|gemini)", include_configs=False, limit=20)
+            hardcoded = search(r"model\s*=\s*['\"](gpt|claude|gemini)", limit=20)
             configurable = H(r"(MODEL|model_name|LLM_MODEL)\s*[:=]\s*(os\.(environ|getenv)|settings\.|config\.)|getenv\(['\"]\w*MODEL")
             res.assess("model_routing", 85 if len(models) > 1 and configurable else 70 if (len(models) > 1 or configurable) else 50,
                        f"Models referenced: {', '.join(models[:5]) or 'none explicit'}; configurable: {'yes' if configurable else 'no'}; "
@@ -127,7 +147,7 @@ class GenAIAgent(Agent):
             res.assess("llm_observability", 88 if obs else (60 if usage_logged else 30),
                        f"Tracing: {', '.join(obs) or 'none'}; token usage {'recorded' if usage_logged else 'not recorded'}.")
             evals = H(r"ragas|deepeval|promptfoo|openai\.evals|evals?/|golden|llm.?as.?a.?judge|assert.*(similar|score)|eval_dataset|benchmark")
-            llm_tests = [f for f in idx.test_files() if re.search(r"(llm|prompt|agent|chain|openai|anthropic|claude|gpt)", f.text, re.I)]
+            llm_tests = [f for f in ai_files if f.is_test]
             res.assess("llm_evaluation", 88 if evals else (60 if llm_tests else 25),
                        "Evaluation pipeline present." if evals else f"{len(llm_tests)} tests touch LLM code; no regression eval set.")
             if not evals:
@@ -160,6 +180,13 @@ class GenAIAgent(Agent):
             baseline = H(r"baseline|DummyClassifier|DummyRegressor")
             res.assess("ml_evaluation", 45 + (30 if metrics else 0) + (20 if baseline else 0),
                        f"Task metrics {'used' if metrics else 'not found'}; baseline comparison {'present' if baseline else 'absent'}.")
+
+
+def _ai_files(ctx: AuditContext) -> list[SourceFile]:
+    """Source files (tests included) that import an AI library or call a model API."""
+    used = [d for d in sorted(AI_DEPS & ctx.repo.all_dependencies)]
+    rx = re.compile("|".join([f"(?:{import_pattern(d).removeprefix('(?m)')})" for d in used] + [f"(?:{SIGNALS['genai'][1]})", f"(?:{AGENT_CODE.removeprefix('(?m)')})"]), re.M)
+    return [f for f in ctx.idx.files.values() if not f.is_generated and not f.is_example and rx.search(f.text)]
 
 
 def _user_input_in_prompt(ctx: AuditContext) -> list[tuple[str, int]]:

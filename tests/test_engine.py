@@ -112,20 +112,27 @@ def test_knowledge_search_finds_symbol(tmp_path):
     assert hits and hits[0].file == "auth.py"
 
 
-def genai_findings(tmp_path, files):
+def genai_result(tmp_path, files) -> AgentResult:
     ctx = make_ctx(tmp_path, files)
     ctx.classification.traits.update({"multi_agent", "genai", "core_ml"})
     res = AgentResult(agent="genai", category="ai_engineering")
     GenAIAgent().analyse(ctx, res)
-    return [f.title for f in res.findings]
+    return res
 
 
-def test_agent_loop_finding_needs_agent_code(tmp_path):
-    title = "Agent loop has no iteration limit"
-    assert title not in genai_findings(tmp_path / "declared", {"a.py": "x = 1\n"})
+def genai_findings(tmp_path, files):
+    return [f.title for f in genai_result(tmp_path, files).findings]
+
+
+def test_agent_loop_limit_is_judged_only_where_agent_code_exists(tmp_path):
+    def termination(name, files):
+        res = genai_result(tmp_path / name, files)
+        assert not [f for f in res.findings if f.parameter == "agent_termination"]   # frameworks stop runaway loops by default
+        return res.assessments["agent_termination"].score
+    assert termination("declared", {"a.py": "x = 1\n"}) is None
     graph = "from langgraph.graph import StateGraph\n\ng = StateGraph(dict)\n"
-    assert title in genai_findings(tmp_path / "used", {"a.py": "import os\n" + graph})
-    assert title not in genai_findings(tmp_path / "limited", {"a.py": graph + "g.compile().invoke({}, {'recursion_limit': 10})\n"})
+    assert termination("used", {"a.py": "import os\n" + graph}) == 65
+    assert termination("limited", {"a.py": graph + "g.compile().invoke({}, {'recursion_limit': 10})\n"}) == 88
 
 
 @pytest.mark.parametrize("args,flagged", [("X, y", True), ("X, y, test_size=0.2", True), ("X, y, random_state=1", False),

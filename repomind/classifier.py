@@ -26,7 +26,8 @@ SIGNALS: dict[str, tuple[set[str], str | None]] = {
     "rag": ({"chromadb", "pinecone-client", "pinecone", "faiss-cpu", "faiss-gpu", "qdrant-client", "weaviate-client",
              "pymilvus", "pgvector", "lancedb", "sentence-transformers", "rank-bm25", "llama-index", "elasticsearch",
              "@pinecone-database/pinecone", "chromadb-client", "voyageai"},
-            r"\b(embed(ding)?s?\b|similarity_search|as_retriever|VectorStore|vector_store|TextSplitter|chunk_size|top_k)"),
+            r"\b(similarity_search|as_retriever|VectorStore\w*|vector_?store|TextSplitter|embed_documents|embed_query|"
+            r"embedDocuments|embedQuery|\w+Embeddings\()"),
     "multi_agent": ({"langgraph", "crewai", "autogen", "pyautogen", "ag2", "smolagents", "openai-agents", "@langchain/langgraph",
                      "letta", "camel-ai", "agno", "pydantic-ai"},
                     r"\b(StateGraph|AgentExecutor|Crew\(|create_react_agent|add_node\(|handoff|supervisor_agent)"),
@@ -58,12 +59,40 @@ class Classification:
                 "languages": self.languages}
 
 
+# For these traits a manifest entry is not enough: the framework must be imported by first-party code.
+# A dependency that is declared and never used (or only pulled in for a type) says nothing about the product.
+IMPORT_BACKED = {"genai", "rag", "multi_agent"}
+_PY_MODULE = {"google-generativeai": "google.generativeai", "google-genai": "google.genai", "pyautogen": "autogen",
+              "openai-agents": "agents", "dspy-ai": "dspy", "camel-ai": "camel", "chromadb-client": "chromadb"}
+
+
+def _module(dep: str) -> str:
+    return _PY_MODULE.get(dep) or re.sub(r"-(client|cpu|gpu)$", "", dep).replace("-", "_")
+
+
+def import_pattern(dep: str) -> str:
+    """A regex for an import of `dep` in Python, JavaScript/TypeScript or Go source."""
+    py = re.escape(_module(dep))
+    js = re.escape(dep)
+    return (rf"(?m)^\s*(from|import)\s+{py}\b|(\bfrom\s+|\brequire\(\s*|\bimport\(\s*|^\s*import\s+)['\"]{js}(/[^'\"]*)?['\"]"
+            rf"|^\s*(import\s+)?(\w+\s+)?\"[\w.-]+/{js}(/[^\"]*)?\"")
+
+
+def imported(idx: CodeIndex, dep: str) -> bool:
+    """True when first-party code imports the dependency."""
+    return idx.has(import_pattern(dep), include_configs=False)
+
+
 def classify(repo: Repository, idx: CodeIndex) -> Classification:
     deps = repo.all_dependencies
+    # Go modules are listed by full path (github.com/gin-gonic/gin); match on owner/name too.
+    deps = deps | {d.split("/", 1)[1] for d in deps if re.match(r"(github\.com|gitlab\.com|bitbucket\.org)/[^/]+/", d)}
     out = Classification(languages=dict(sorted(idx.language_loc.items(), key=lambda kv: -kv[1])))
     for trait, (names, pattern) in SIGNALS.items():
         ev: list[str] = []
         hits = sorted(deps & names)
+        if trait in IMPORT_BACKED:
+            hits = [d for d in hits if imported(idx, d)]
         if hits:
             ev.append("dependencies: " + ", ".join(hits[:6]))
         if pattern:
