@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from repomind.config import Settings  # noqa: E402
+from repomind.memory import CaseMemory  # noqa: E402
 from repomind.orchestrator import run_audit  # noqa: E402
 
 CACHE = Path(os.environ.get("REPOMIND_EVAL_CACHE", Path.home() / ".cache" / "repomind-eval"))
@@ -66,7 +67,8 @@ def main() -> int:
             continue
         with tempfile.TemporaryDirectory() as tmp:
             settings.data_dir = Path(tmp)
-            report = run_audit(str(checkout(repo["url"], repo["commit"])), settings)
+            # Memory off: the shared memory is built from these labels, so this measures the rules alone.
+            report = run_audit(str(checkout(repo["url"], repo["commit"])), settings, memory=CaseMemory([]))
         labels: dict[str, dict] = repo.get("findings") or {}
         seen = {key(f): f for f in report["findings"] if f["status"] != "refuted"}
         true = [k for k in seen if labels.get(k, {}).get("verdict") == "true"]

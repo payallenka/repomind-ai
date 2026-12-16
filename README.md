@@ -255,6 +255,44 @@ What this does and does not show:
 - Seven repositories are a sample. A new codebase can hit a pattern none of them has; when it does, add the
   repository here, label its findings, and fix the cause.
 
+## Memory: learning from verdicts
+
+In a report, each finding has **Real issue** and **False alarm** buttons. A verdict needs a reason
+("sample password in a test fixture"). RepoMind keeps it as a *case*: the finding, the code it cited, the
+verdict and the reason. Later audits recall past cases:
+
+- **Exact repeat.** The same check on the same line of code (line numbers aside) takes the past verdict
+  directly, with no model. A finding without a code line, such as "No CI pipeline", is only matched within
+  the same repository.
+- **Similar case.** The model sees the new finding, its code and up to four past verdicts on the same check,
+  both real issues and false alarms. It decides whether a past false alarm's reason applies, citing the case
+  ids and quoting the new code that shows it. A quote that is not in the code, or a case it was not shown,
+  voids the judgement. "Unsure" changes nothing.
+
+This is retrieval of past verdicts, not training: the model is unchanged, and every case can be read and
+deleted (`GET`/`DELETE /api/v1/memory`). Safety rules:
+
+- **Never deleted, only quietened.** A matched finding keeps its evidence and is shown at info severity
+  (no score penalty), with the reason, the original severity and the cases it matched. A wrong memory makes a
+  real issue quieter; it cannot hide it.
+- **Scoped.** A workspace's verdicts apply only to its own audits. The guest workspace is shared, so guests
+  cannot give verdicts. Shared cases ship in `repomind/memory_seed.json`: the 121 distinct labelled findings
+  from the real-repository check, rebuilt with `scripts/build_memory_seed.py`.
+
+Measured with `python scripts/memory_eval.py --llm DUMPS...`, leaving each repository out so it only gets
+the other six repositories' cases:
+
+| | Result |
+|---|---|
+| False alarms quietened | **23 of 101** |
+| Real issues wrongly quietened | **0 of 55** |
+| Cost | 18 calls on Groq's free tier |
+
+It mostly helps where one repository's mistake recurs in another (sample passwords in tests, example tokens
+in API docs). A false alarm with no similar past case is not caught; that is what the rules and the
+real-repository check are for. Model judgements vary between runs, so treat these numbers as indicative.
+Without the model, only exact repeats are matched (0 of 101 across repositories, by design).
+
 ## Gating CI on a score
 
 ```bash
