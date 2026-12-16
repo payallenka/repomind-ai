@@ -189,7 +189,7 @@ function renderReport(audit) {
       <p class="muted small">Weights of categories that do not apply are redistributed; the second number is the effective weight.</p>
       <div class="cats">${s.categories.map((c) => `
         <div class="cat ${c.score == null ? "na" : ""}" title="${esc(c.reason || "")}">
-          <span>${esc(c.name)}${c.parameters?.length ? `<small class="muted small">${Math.round((c.coverage ?? 0) * 100)}% assessed</small>` : ""}</span><div class="bar"><i style="width:${c.score ?? 0}%;background:${color(c.score)}"></i></div>
+          <span>${esc(c.name)}${c.score != null ? `<small class="assessed">${Math.round(c.coverage * 100)}% of checks assessed</small>` : ""}</span><div class="bar"><i style="width:${c.score ?? 0}%;background:${color(c.score)}"></i></div>
           <span class="score">${c.score ?? "N/A"}</span><span class="w">${c.weight}% → ${c.effective_weight}%</span>
         </div>`).join("")}</div>
     </section>
